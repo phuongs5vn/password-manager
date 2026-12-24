@@ -22,12 +22,11 @@ class LoginView(QWidget):
         self.setWindowTitle("Password Manager")
         self.setFixedSize(400, 230)
         self.setStyleSheet("background-color: #1e1e1e; color: white; font-family: Arial;")
-        self.title_label = _heading("Mở kho")
+        self.title_label = _heading("")
         self.notice = QLabel(notice)
         self.notice.setWordWrap(True)
         self.notice.setAlignment(Qt.AlignCenter)
         self.password_input = QLineEdit()
-        self.password_input.setPlaceholderText("Mật khẩu chính")
         self.password_input.setEchoMode(QLineEdit.Password)
         self.password_input.setStyleSheet("background-color: #2d2d2d; padding: 10px;")
         self.password_input.returnPressed.connect(self.process_auth)
@@ -37,6 +36,12 @@ class LoginView(QWidget):
         layout = QVBoxLayout(self)
         for widget in (self.title_label, self.notice, self.password_input, self.btn_submit):
             layout.addWidget(widget)
+        self.check_status()
+
+    def check_status(self):
+        by_pin = self.session.pin_available
+        self.title_label.setText("Nhập mã PIN để mở khóa" if by_pin else "Mở kho")
+        self.password_input.setPlaceholderText("Mã PIN" if by_pin else "Mật khẩu chính")
 
     def process_auth(self):
         text = self.password_input.text()
@@ -44,7 +49,13 @@ class LoginView(QWidget):
             return
         self.password_input.clear()
         try:
-            if not self.session.unlock_password(text):
+            if self.session.pin_available:
+                if not self.session.unlock_pin(text):
+                    left = self.session.pin_attempts_left
+                    self.notice.setText(f"Sai mã PIN, còn {left} lần." if left else
+                                        "Sai mã PIN quá nhiều lần. Hãy dùng mật khẩu chính.")
+                    self.check_status()
+            elif not self.session.unlock_password(text):
                 self.notice.setText("Sai mật khẩu chính.")
         except VaultError as error:
             self.notice.setText(str(error))

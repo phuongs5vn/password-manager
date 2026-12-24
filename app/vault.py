@@ -240,6 +240,11 @@ class Vault:
                 self.damaged += 1
         self._data_key = data_key
 
+    def seal_data_key(self, key, aad):
+        """Khóa dữ liệu được mã hóa bằng một khóa khác, để mở lại nhanh bằng PIN."""
+        self._require_open()
+        return crypto.seal(key, self._data_key, aad)
+
     def lock(self):
         self._forget()
 

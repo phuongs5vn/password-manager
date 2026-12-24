@@ -1,9 +1,23 @@
-"""Trạng thái mở hoặc khóa của kho, và tự khóa khi không hoạt động."""
+"""Trạng thái mở hoặc khóa của kho, mã PIN, và tự khóa khi không hoạt động.
+
+Mã PIN chỉ mở lại được kho trong cùng một lần chạy app. Phần cần để thử PIN chỉ nằm
+trong RAM, còn trên ổ đĩa thì mọi thứ về PIN đều được mã hóa bằng khóa dữ liệu.
+"""
+import base64
+
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 
-from app.vault import Vault, WrongPassword
+from app import crypto
+from app.vault import Vault, VaultError, WrongPassword
 
 AUTO_LOCK_MS = 180_000  # 3 phút
+MAX_PIN_ATTEMPTS = 5
+MIN_PIN_LENGTH = 6
+PIN_AAD = b"pm2|pin"
+
+
+def valid_pin(pin):
+    return pin.isascii() and pin.isdigit() and len(pin) >= MIN_PIN_LENGTH
 
 
 class Session(QObject):
@@ -13,6 +27,8 @@ class Session(QObject):
     def __init__(self, vault=None, parent=None):
         super().__init__(parent)
         self.vault = vault or Vault()
+        self._pin_box = None  # (khóa dữ liệu đã mã hóa bằng PIN, salt, tham số), chỉ có khi đang khóa
+        self.pin_attempts_left = 0
         self.inactivity_timer = QTimer(self)
         self.inactivity_timer.setInterval(AUTO_LOCK_MS)
         self.inactivity_timer.timeout.connect(self.lock)
@@ -34,7 +50,61 @@ class Session(QObject):
         self._opened()
         return True
 
+    # ------------------------------------------------------------------- PIN
+
+    @property
+    def has_pin(self):
+        return self.vault.setting("pin") is not None
+
+    @property
+    def pin_available(self):
+        """Đang khóa và có thể mở lại bằng PIN."""
+        return self._pin_box is not None
+
+    def set_pin(self, password, pin):
+        if not valid_pin(pin):
+            raise VaultError(f"Mã PIN phải có ít nhất {MIN_PIN_LENGTH} chữ số.")
+        if not self.vault.verify_password(password):
+            raise WrongPassword
+        salt = crypto.random_salt()
+        key = crypto.derive_key(pin, salt, crypto.KDF)
+        self.vault.set_settings(pin={"salt": base64.b64encode(salt).decode(),
+                                     "key": base64.b64encode(key).decode(), "kdf": dict(crypto.KDF)})
+
+    def remove_pin(self, password):
+        if not self.vault.verify_password(password):
+            raise WrongPassword
+        self.vault.set_settings(pin=None)
+
+    def unlock_pin(self, pin):
+        """Sai đủ số lần thì bỏ phần giữ trong RAM, từ đó chỉ mở được bằng mật khẩu chính."""
+        if not self.pin_available:
+            return False
+        sealed, salt, kdf = self._pin_box
+        try:
+            data_key = crypto.open_sealed(crypto.derive_key(pin, salt, kdf), sealed, PIN_AAD)
+        except crypto.InvalidTag:
+            self.pin_attempts_left -= 1
+            if self.pin_attempts_left <= 0:
+                self._pin_box = None
+            return False
+        self.vault.open_with_key(data_key)
+        self._opened()
+        return True
+
+    def _prepare_pin(self):
+        pin = self.vault.setting("pin")
+        if pin is None:
+            self._pin_box = None
+            return
+        sealed = self.vault.seal_data_key(base64.b64decode(pin["key"]), PIN_AAD)
+        self._pin_box = (sealed, base64.b64decode(pin["salt"]), pin["kdf"])
+        self.pin_attempts_left = MAX_PIN_ATTEMPTS
+
+    # ------------------------------------------------------------- mở và khóa
+
     def _opened(self):
+        self._pin_box = None
         self.apply_auto_lock()
         self.unlocked.emit()
 
@@ -42,6 +112,10 @@ class Session(QObject):
         if not self.is_open:
             return
         self.inactivity_timer.stop()
+        try:
+            self._prepare_pin()
+        except Exception:  # lỗi ở phần PIN không được cản việc khóa
+            self._pin_box = None
         self.vault.lock()
         self.locked.emit()
 

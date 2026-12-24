@@ -2,6 +2,8 @@
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QLabel, QLineEdit,
                                QMessageBox, QVBoxLayout)
 
+from app.vault import VaultLocked
+
 
 def dispose(widget):
     """Hủy hộp thoại đã đóng. Tách khỏi cửa sổ cha trước, để Python và Qt không cùng giữ nó."""
@@ -60,6 +62,20 @@ def ask_secret(parent, title, label):
     field.clear()
     dispose(dialog)
     return text if accepted else None
+
+
+def confirm_master(parent, vault):
+    """Hỏi lại mật khẩu chính. Trả về mật khẩu nếu đúng, None nếu sai, bị hủy hoặc app đã khóa."""
+    password = ask_secret(parent, "Xác nhận", "Nhập lại mật khẩu chính để tiếp tục:")
+    if password is None:
+        return None
+    try:
+        if vault.verify_password(password):
+            return password
+    except VaultLocked:
+        return None
+    warn(parent, "Sai mật khẩu", "Mật khẩu chính chưa đúng.")
+    return None
 
 
 def run(dialog):

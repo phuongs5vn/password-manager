@@ -284,3 +284,32 @@ def test_change_password_dialog(controller, dash, qtbot, messages):
     controller.session.lock()
     assert not controller.session.unlock_password(PASSWORD)
     assert controller.session.unlock_password("mot cum tu gia khac")
+
+
+# ------------------------------------------------------------------------- PIN
+
+def test_pin_through_the_screens(controller, dash, qtbot, messages):
+    settings = SettingsDialog(controller.session)
+    qtbot.addWidget(settings)
+    assert not settings.btn_remove_pin.isEnabled()
+    messages.secrets = ["sai mat khau roi"]
+    settings.set_pin()
+    assert "chưa đúng" in messages[-1][1] and not controller.session.has_pin
+    messages.secrets = [PASSWORD, "482915", "482916"]
+    settings.set_pin()
+    assert "chưa giống" in messages[-1][1] and not controller.session.has_pin
+    messages.secrets = [PASSWORD, "482915", "482915"]
+    settings.set_pin()
+    assert controller.session.has_pin and settings.btn_remove_pin.isEnabled()
+
+    controller.session.lock()
+    login = controller.login
+    assert "PIN" in login.title_label.text()
+    for left in (4, 3, 2, 1):
+        login.password_input.setText("000000")
+        login.process_auth()
+        assert f"còn {left} lần" in login.notice.text()
+    login.password_input.setText("000000")
+    login.process_auth()
+    assert login.password_input.placeholderText() == "Mật khẩu chính"
+    assert titles(unlock(controller)) == ["Facebook"]
