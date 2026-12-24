@@ -1,0 +1,172 @@
+import os
+
+import pytest
+
+from app.autofill import Autofill, Outcome, Typist, Window
+
+USER, SECRET = "an@example.com", "Mật khẩu ẩn 1!"
+
+
+@pytest.fixture
+def state():
+    return {"open": True}
+
+
+@pytest.fixture
+def typist(desktop, state):
+    return Typist(is_unlocked=lambda: state["open"], **desktop.options())
+
+
+def typed(desktop):
+    return "".join(desktop.keys)
+
+
+@pytest.mark.parametrize("human", [False, True])
+def test_types_everything_including_accents_and_no_enter(typist, desktop, human):
+    assert typist.run(USER, SECRET, desktop.window, human) is Outcome.DONE
+    assert desktop.keys == [*USER, "<tab>", *SECRET]
+
+
+def test_switching_window_mid_password_stops_for_good(typist, desktop):
+    target = desktop.window
+
+    def interrupt(count):
+        if count == len(USER) + 1 + 3:
+            desktop.window = Window(200, "Zalo", 5)
+
+    desktop.on_key = interrupt
+    assert typist.run(USER, SECRET, target) is Outcome.WINDOW_CHANGED
+    assert typed(desktop) == USER + "<tab>" + SECRET[:3]
+    desktop.window = target  # người dùng quay lại thì cũng không gõ tiếp
+    assert typed(desktop) == USER + "<tab>" + SECRET[:3]
+
+
+def test_switching_window_mid_username_stops(typist, desktop):
+    target = desktop.window
+    desktop.on_key = lambda count: setattr(desktop, "window", None) if count == 2 else None
+    assert typist.run(USER, SECRET, target) is Outcome.WINDOW_CHANGED
+    assert typed(desktop) == USER[:2]
+
+
+@pytest.mark.parametrize("after", [0, 1, 4])
+def test_switching_tab_before_or_during_password_stops(typist, desktop, after):
+    """after = số ký tự mật khẩu đã gõ khi đổi tab. Cửa sổ vẫn là một, chỉ tiêu đề đổi."""
+    target = desktop.window
+
+    def interrupt(count):
+        if count == len(USER) + 1 + after:
+            desktop.window = Window(target.handle, "Tab khác", target.pid)
+
+    desktop.on_key = interrupt
+    assert typist.run(USER, SECRET, target) is Outcome.TITLE_CHANGED
+    assert typed(desktop) == USER + "<tab>" + SECRET[:after]
+
+
+@pytest.mark.parametrize("after", [1, len(USER) + 1, len(USER) + 5])
+def test_locking_while_typing_stops(typist, desktop, state, after):
+    desktop.on_key = lambda count: state.update(open=False) if count == after else None
+    assert typist.run(USER, SECRET, desktop.window) is Outcome.LOCKED
+    assert len(desktop.keys) == after
+
+
+def test_waits_for_modifier_keys(typist, desktop):
+    desktop.held = 5
+    assert typist.run("a", "b", desktop.window) is Outcome.DONE
+    assert desktop.keys == ["a", "<tab>", "b"]
+
+
+def test_gives_up_when_modifiers_stay_down(typist, desktop):
+    desktop.held = 10_000
+    assert typist.run("a", "b", desktop.window) is Outcome.MODIFIERS_HELD
+    assert desktop.keys == []
+
+
+def test_modifier_pressed_before_tab_does_not_switch_tabs(typist, desktop):
+    desktop.on_key = lambda count: setattr(desktop, "held", 10_000) if count == 1 else None
+    assert typist.run("a", "b", desktop.window) is Outcome.MODIFIERS_HELD
+    assert desktop.keys == ["a"]
+
+
+@pytest.mark.parametrize("bad", ["a\nb", "a\tb", "\x1b"])
+def test_control_characters_are_never_typed(typist, desktop, bad):
+    assert typist.run("a", bad, desktop.window) is Outcome.UNTYPABLE
+    assert desktop.keys == []
+
+
+def test_windows_error_does_not_leak(typist, desktop):
+    def broken(count):
+        raise OSError(SECRET)
+
+    desktop.on_key = broken
+    outcome = typist.run(USER, SECRET, desktop.window)
+    assert outcome is Outcome.ERROR and SECRET not in outcome.value
+
+
+# ------------------------------------------------------- đếm ngược và luồng gõ
+
+@pytest.fixture
+def filler(qtbot, desktop, state):
+    return Autofill(lambda: state["open"], second_ms=5, **desktop.options())
+
+
+def run(qtbot, filler, delay=1, credentials=lambda: (USER, SECRET)):
+    with qtbot.waitSignal(filler.finished, timeout=3000) as signal:
+        assert filler.start(credentials, delay)
+    return signal.args[0]
+
+
+@pytest.mark.parametrize("delay", [1, 2, 3])
+def test_countdown_then_type(qtbot, filler, desktop, delay):
+    seen = []
+    filler.changed.connect(lambda: seen.append(filler.remaining) if filler.counting else None)
+    assert run(qtbot, filler, delay) is Outcome.DONE
+    assert seen == list(range(delay, 0, -1))
+    assert desktop.keys == [*USER, "<tab>", *SECRET]
+
+
+def test_cancel_during_countdown(qtbot, filler, desktop):
+    with qtbot.waitSignal(filler.finished) as signal:
+        filler.start(lambda: pytest.fail("không được lấy mật khẩu"), 3)
+        filler.cancel()
+    assert signal.args[0] is Outcome.CANCELLED
+    qtbot.wait(50)
+    assert desktop.keys == [] and not filler.active
+
+
+def test_locking_during_countdown_never_reads_password(qtbot, filler, desktop, state):
+    with qtbot.waitSignal(filler.finished) as signal:
+        filler.start(lambda: pytest.fail("không được lấy mật khẩu"), 2)
+        state["open"] = False
+    assert signal.args[0] is Outcome.LOCKED
+    assert desktop.keys == []
+
+
+def test_does_not_type_into_itself(qtbot, filler, desktop):
+    desktop.window = Window(1, "", os.getpid())
+    assert run(qtbot, filler) is Outcome.OWN_WINDOW
+    assert desktop.keys == []
+
+
+def test_no_window(qtbot, filler, desktop):
+    desktop.window = None
+    assert run(qtbot, filler) is Outcome.NO_WINDOW
+
+
+def test_cancel_while_typing_stops_at_once(qtbot, filler, desktop):
+    """Sau khi cancel() trả về thì không còn phím nào được gõ."""
+    import time
+    desktop.on_sleep = lambda: time.sleep(0.005)
+    with qtbot.waitSignal(filler.finished, timeout=3000) as signal:
+        filler.start(lambda: ("a" * 500, SECRET), 1)
+        qtbot.waitUntil(lambda: len(desktop.keys) > 3)
+        filler.cancel()
+        count = len(desktop.keys)
+    assert signal.args[0] is Outcome.CANCELLED
+    assert len(desktop.keys) == count < 500
+
+
+def test_second_start_is_ignored_while_active(qtbot, filler, desktop):
+    assert filler.start(lambda: ("a", "b"), 1)
+    assert not filler.start(lambda: ("c", "d"), 1)
+    qtbot.waitUntil(lambda: not filler.active)
+    assert desktop.keys == ["a", "<tab>", "b"]

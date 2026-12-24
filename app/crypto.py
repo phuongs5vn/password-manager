@@ -2,13 +2,13 @@ import sqlite3
 
 from cryptography.fernet import Fernet
 
-from app.paths import DB_PATH
+from app import paths
 
 
 class CryptoManager:
     @staticmethod
     def get_or_create_key():
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(paths.DB_PATH)
         cursor = conn.cursor()
         cursor.execute("SELECT value FROM config WHERE key='fernet_key'")
         result = cursor.fetchone()

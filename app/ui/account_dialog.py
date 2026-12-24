@@ -1,105 +1,89 @@
-import sqlite3
+from dataclasses import replace
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QVBoxLayout)
 
-from app.crypto import CryptoManager
-from app.paths import DB_PATH
+from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
+from app.vault import Account
+
+# Kho lưu tên gốc bên trái, giao diện hiện tên bên phải
+CATEGORIES = {"Social": "Mạng xã hội", "Email": "Email", "Game": "Game",
+              "Bank": "Ngân hàng", "Work": "Công việc", "Study": "Học tập"}
+
+
+def category_label(category):
+    return CATEGORIES.get(category, category)
 
 
 class AccountDialog(QDialog):
-    def __init__(self, parent=None, account_data=None):
+    def __init__(self, vault, account=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Account Details")
-        self.setFixedSize(350, 400)
+        self.setWindowTitle("Sửa tài khoản" if account else "Thêm tài khoản")
+        self.setFixedWidth(380)
         self.setStyleSheet("background-color: #2d2d2d; color: white; QLineEdit {background: #1e1e1e; padding:5px;}")
-        
-        self.account_data = account_data
+        self.vault = vault
+        self.original = account or Account(category="Social")
         layout = QVBoxLayout(self)
 
-        self.title_input = QLineEdit()
-        self.title_input.setPlaceholderText("Website/App Name")
-        
-        self.username_input = QLineEdit()
-        self.username_input.setPlaceholderText("Username/Email")
-        
-        self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText("Website URL (e.g., https://facebook.com)")
-        
-        pass_layout = QHBoxLayout()
-        self.password_input = QLineEdit()
-        self.password_input.setPlaceholderText("Password")
+        self.title_input = QLineEdit(self.original.title)
+        self.title_input.setPlaceholderText("Tên trang web hoặc ứng dụng")
+        self.url_input = QLineEdit(self.original.url)
+        self.url_input.setPlaceholderText("Ví dụ: https://facebook.com")
+        self.username_input = QLineEdit(self.original.username)
+        self.username_input.setPlaceholderText("Tên đăng nhập hoặc email")
+        self.password_input = QLineEdit(self.original.password)
         self.password_input.setEchoMode(QLineEdit.Password)
-        self.btn_gen = QPushButton("Gen")
+        self.btn_gen = QPushButton("Sinh")
         self.btn_gen.clicked.connect(self.open_generator)
+        pass_layout = QHBoxLayout()
         pass_layout.addWidget(self.password_input)
         pass_layout.addWidget(self.btn_gen)
 
         self.category_input = QComboBox()
-        self.category_input.addItems(["Social", "Email", "Game", "Bank", "Work", "Study"])
+        for value, label in CATEGORIES.items():
+            self.category_input.addItem(label, value)
+        if self.original.category not in CATEGORIES:
+            # Danh mục lạ (ví dụ nhập từ file) phải giữ nguyên, không đổi ngầm sang mục đầu
+            self.category_input.addItem(self.original.category or "(Chưa chọn)", self.original.category)
+        self.category_input.setCurrentIndex(self.category_input.findData(self.original.category))
 
-        self.note_input = QLineEdit()
-        self.note_input.setPlaceholderText("Notes")
-
-        self.fav_checkbox = QCheckBox("Mark as Favorite")
-
-        self.btn_save = QPushButton("Save Account")
+        self.note_input = QLineEdit(self.original.note)
+        self.note_input.setPlaceholderText("Ghi chú")
+        self.fav_checkbox = QCheckBox("Đánh dấu yêu thích")
+        self.fav_checkbox.setChecked(self.original.is_favorite)
+        self.btn_save = QPushButton("Lưu tài khoản")
         self.btn_save.setStyleSheet("background-color: #0d6efd; padding: 8px;")
         self.btn_save.clicked.connect(self.save_data)
 
-        layout.addWidget(QLabel("Title:"))
-        layout.addWidget(self.title_input)
-        layout.addWidget(QLabel("Website URL:"))  
-        layout.addWidget(self.url_input)          
-        layout.addWidget(QLabel("Username:"))
-        layout.addWidget(self.username_input)
-        layout.addWidget(QLabel("Password:"))
-        layout.addLayout(pass_layout)
-        layout.addWidget(QLabel("Category:"))
-        layout.addWidget(self.category_input)
-        layout.addWidget(QLabel("Note:"))
-        layout.addWidget(self.note_input)
+        for label, field in (("Tên:", self.title_input), ("Địa chỉ web:", self.url_input),
+                             ("Username:", self.username_input), ("Mật khẩu:", pass_layout),
+                             ("Danh mục:", self.category_input), ("Ghi chú:", self.note_input)):
+            layout.addWidget(QLabel(label))
+            (layout.addLayout if field is pass_layout else layout.addWidget)(field)
         layout.addWidget(self.fav_checkbox)
         layout.addWidget(self.btn_save)
 
-        if self.account_data:
-            self.title_input.setText(self.account_data[1])
-            self.username_input.setText(self.account_data[2])
-            self.password_input.setText(CryptoManager.decrypt(self.account_data[3]))
-            self.note_input.setText(self.account_data[4])
-            self.category_input.setCurrentText(self.account_data[5])
-            self.fav_checkbox.setChecked(bool(self.account_data[6]))
-
     def open_generator(self):
-        dlg = PasswordGeneratorDialog(self)
-        if dlg.exec():
-            self.password_input.setText(dlg.result_display.text())
+        dialog = PasswordGeneratorDialog(self)
+        if dialogs.run(dialog):
+            self.password_input.setText(dialog.result_display.text())
             self.password_input.setEchoMode(QLineEdit.Normal)
 
+    def account(self):
+        return replace(self.original, title=self.title_input.text(), url=self.url_input.text(),
+                       username=self.username_input.text(), password=self.password_input.text(),
+                       category=self.category_input.currentData(), note=self._note(),
+                       is_favorite=self.fav_checkbox.isChecked())
+
+    def _note(self):
+        # Ô một dòng biến xuống dòng thành dấu cách; chưa sửa thì trả lại đúng ghi chú gốc
+        shown = QLineEdit(self.original.note).text()
+        return self.original.note if self.note_input.text() == shown else self.note_input.text()
+
     def save_data(self):
-        title = self.title_input.text()
-        username = self.username_input.text()
-        url = self.url_input.text() # Lấy text từ ô URL
-        password = self.password_input.text()
-        
-        if not title or not password:
-            QMessageBox.warning(self, "Error", "Title and Password are required!")
+        if not self.title_input.text().strip() or not self.password_input.text():
+            dialogs.warn(self, "Thiếu thông tin", "Cần có tên và mật khẩu.")
             return
-
-        enc_password = CryptoManager.encrypt(password)
-        note = self.note_input.text()
-        cat = self.category_input.currentText()
-        fav = 1 if self.fav_checkbox.isChecked() else 0
-
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        if self.account_data:
-            cursor.execute("UPDATE accounts SET title=?, username=?, password=?, url=?, note=?, category=?, is_favorite=? WHERE id=?",
-                           (title, username, enc_password, url, note, cat, fav, self.account_data[0]))
-        else:
-            cursor.execute("INSERT INTO accounts (title, username, password, url, note, category, is_favorite) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                           (title, username, enc_password, url, note, cat, fav))
-        conn.commit()
-        conn.close()
+        self.vault.save(self.account())
         self.accept()

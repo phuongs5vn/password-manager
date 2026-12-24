@@ -4,5 +4,4 @@ cryptography==51.0.1
 # Chỉ để đọc kho cũ
 bcrypt==5.1.0
 keyboard==0.13.5
-PyAutoGUI==0.9.54
 pyperclip==1.11.0

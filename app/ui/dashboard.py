@@ -1,324 +1,281 @@
-import sqlite3
-import threading
 import webbrowser
 
-import keyboard
-import pyperclip
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog,
-                               QHBoxLayout, QHeaderView, QLineEdit, QMenu,
-                               QMessageBox, QPushButton, QTableWidget,
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QMenu, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from app import backup
-from app.autofill import perform_autofill
-from app.crypto import CryptoManager
-from app.paths import DB_PATH
-from app.ui.account_dialog import AccountDialog
+from app.ui import dialogs
+from app.ui.account_dialog import AccountDialog, category_label
 from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.settings_dialog import SettingsDialog
-from app.vault import ConfigManager
+from app.vault import VaultLocked
 
 
 class DashboardView(QWidget):
-    def __init__(self):
+    def __init__(self, session, autofill, clipboard, hotkey):
         super().__init__()
-        self.setWindowTitle("Cai' dell' ma'")
+        self.session = session
+        self.vault = session.vault
+        self.autofill = autofill
+        self.clipboard = clipboard
+        self.hotkey = hotkey
+        self.setWindowTitle("Password Manager")
         self.resize(800, 500)
-        
-
         layout = QVBoxLayout(self)
 
-        # Top Bar: Search, Settings, Recycle Bin & Add
-        top_layout = QHBoxLayout()
-        
         self.search_bar = QLineEdit()
-        self.search_bar.setPlaceholderText("Search accounts...")
+        self.search_bar.setPlaceholderText("Tìm tài khoản…")
         self.search_bar.textChanged.connect(self.load_data)
-        
-        # Nút Settings ĐẶT Ở ĐÂY MỚI ĐÚNG
-        self.btn_settings = QPushButton("⚙️ Settings")
+        self.btn_settings = QPushButton("⚙️ Cài đặt")
         self.btn_settings.setStyleSheet("background-color: #444; font-weight: bold; padding: 8px;")
         self.btn_settings.clicked.connect(self.open_settings)
-
-        self.btn_bin = QPushButton("🗑️ Recycle Bin")
+        self.btn_bin = QPushButton("🗑️ Thùng rác")
         self.btn_bin.setStyleSheet("background-color: #6c757d; font-weight: bold; padding: 8px;")
         self.btn_bin.clicked.connect(self.open_recycle_bin)
-        
-        self.btn_add = QPushButton("+ Add Account")
+        self.btn_add = QPushButton("+ Thêm tài khoản")
         self.btn_add.setStyleSheet("background-color: #198754; font-weight: bold; padding: 8px;")
         self.btn_add.clicked.connect(self.add_account)
+        top_layout = QHBoxLayout()
+        for widget in (self.search_bar, self.btn_settings, self.btn_bin, self.btn_add):
+            top_layout.addWidget(widget)
 
-
-        # Gắn vào layout
-        top_layout.addWidget(self.search_bar)
-        top_layout.addWidget(self.btn_settings) 
-        top_layout.addWidget(self.btn_bin)
-        top_layout.addWidget(self.btn_add)
-
-       # Table
         self.table = QTableWidget()
-        self.table.setColumnCount(  6) # Tăng lên 6 cột
-        self.table.setHorizontalHeaderLabels(["ID", "Title", "Username", "Category", "Favorite", "Note"])
-        
-        
-        
-        # Tùy chỉnh kích thước từng cột
+        self.table.setColumnCount(6)
+        self.table.setHorizontalHeaderLabels(["ID", "Tên", "Username", "Danh mục", "Yêu thích", "Ghi chú"])
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)            # ID (sẽ bị ẩn)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)            # Title dãn đều
-        header.setSectionResizeMode(2, QHeaderView.Stretch)            # Username dãn đều
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)   # Category vừa với chữ
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)   # Favorite nhỏ lại vừa với ngôi sao
-        header.setSectionResizeMode(5, QHeaderView.Stretch)            # Note dãn đều chiếm phần còn lại
-
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.hideColumn(0) # Hide ID column
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.hideColumn(0)
         self.table.itemDoubleClicked.connect(self.edit_account)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_context_menu)
 
-        # Action Buttons
-        action_layout = QHBoxLayout()
-        self.btn_copy_user = QPushButton("Copy Username")
-        self.btn_copy_pass = QPushButton("Copy Password")
-        self.btn_autofill = QPushButton("Auto Fill (3s Delay)")
-        self.btn_delete = QPushButton("Delete")
+        self.btn_copy_user = QPushButton("Chép username")
+        self.btn_copy_user.clicked.connect(self.copy_username)
+        self.btn_copy_pass = QPushButton("Chép mật khẩu")
+        self.btn_copy_pass.clicked.connect(self.copy_password)
+        self.btn_autofill = QPushButton()
+        self.btn_autofill.clicked.connect(self.toggle_autofill)
+        self.btn_delete = QPushButton("Xóa")
         self.btn_delete.setStyleSheet("background-color: #dc3545;")
+        self.btn_delete.clicked.connect(self.delete_account)
+        action_layout = QHBoxLayout()
+        for button in (self.btn_copy_user, self.btn_copy_pass, self.btn_autofill, self.btn_delete):
+            action_layout.addWidget(button)
 
-        self.btn_copy_user.clicked.connect(lambda: self.action_handler('copy_user'))
-        self.btn_copy_pass.clicked.connect(lambda: self.action_handler('copy_pass'))
-        self.btn_autofill.clicked.connect(lambda: self.action_handler('autofill'))
-        self.btn_delete.clicked.connect(lambda: self.action_handler('delete'))
-
-        action_layout.addWidget(self.btn_copy_user)
-        action_layout.addWidget(self.btn_copy_pass)
-        action_layout.addWidget(self.btn_autofill)
-        action_layout.addWidget(self.btn_delete)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
 
         layout.addLayout(top_layout)
         layout.addWidget(self.table)
         layout.addLayout(action_layout)
+        layout.addWidget(self.status)
 
+        autofill.changed.connect(self.update_autofill_button)
+        self.update_autofill_button()
         self.load_data()
-        self.setup_hotkeys()
 
-        # --- THIẾT LẬP AUTO-LOCK ---
-        self.is_auto_lock = ConfigManager.get('auto_lock', '1') == '1' # Mặc định là Bật (1)
-        self.inactivity_timer = QTimer(self)
-        self.inactivity_timer.setInterval(200000) # 3 phút = 180,000 milliseconds
-        self.inactivity_timer.timeout.connect(self.lock_app)
-        
-        if self.is_auto_lock:
-            self.inactivity_timer.start()
-            # Theo dõi mọi sự kiện trên toàn bộ ứng dụng
-            QApplication.instance().installEventFilter(self)
-    def eventFilter(self, obj, event):
-        # Reset đồng hồ nếu có thao tác chuột/phím
-        if event.type() in (QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.KeyPress):
-            if self.is_auto_lock:
-                self.inactivity_timer.start()
-        return super().eventFilter(obj, event)
-
-    def lock_app(self):
-        # Khóa app khi hết giờ
-        self.inactivity_timer.stop()
-        QApplication.instance().removeEventFilter(self)
-        
-        from app.ui.login import LoginView
-        self.login_window = LoginView()
-        self.login_window.show()
-        self.close()
-    def setup_hotkeys(self):
-        try:
-            keyboard.add_hotkey('ctrl+shift+a', lambda: self.action_handler('autofill'))
-        except:
-            pass # Ignore if no admin rights for global hotkeys
-    
-    def show_context_menu(self, position):
-        selected = self.table.currentRow()
-        if selected < 0:
-            return # Nếu chưa chọn dòng nào thì không hiện menu
-            
-        menu = QMenu()
-        open_action = menu.addAction("Open Website")
-        
-        # Hiển thị menu tại đúng vị trí trỏ chuột
-        action = menu.exec(self.table.viewport().mapToGlobal(position))
-        
-        if action == open_action:
-            # Lấy ID của dòng đang chọn
-            acc_id = self.table.item(selected, 0).text()
-            
-            # Vào SQLite móc cột url ra
-            conn = sqlite3.connect(DB_PATH)
-            cursor = conn.cursor()
-            cursor.execute("SELECT url FROM accounts WHERE id=?", (acc_id,))
-            result = cursor.fetchone()
-            conn.close()
-            
-            if result and result[0]:
-                url = result[0]
-                # Nếu người dùng nhập thiếu https:// thì mình tự bù vào cho nó khỏi lỗi
-                if not url.startswith('http://') and not url.startswith('https://'):
-                    url = 'https://' + url
-                
-                webbrowser.open(url)
-            else:
-                QMessageBox.information(self, "Info", "Tài khoản này chưa có URL!")
+    # ------------------------------------------------------------ hiển thị
 
     def load_data(self):
-        search_query = self.search_bar.text().lower()
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        # Thêm 'note' vào câu truy vấn
-        cursor.execute("SELECT id, title, username, category, is_favorite, note FROM accounts WHERE is_deleted = 0 ORDER BY is_favorite DESC, title ASC")
-        rows = cursor.fetchall()
-        conn.close()
-
+        query = self.search_bar.text().casefold()
         self.table.setRowCount(0)
-        for row in rows:
-            if search_query in row[1].lower() or search_query in row[2].lower():
-                r_idx = self.table.rowCount()
-                self.table.insertRow(r_idx)
-                self.table.setItem(r_idx, 0, QTableWidgetItem(str(row[0])))
-                self.table.setItem(r_idx, 1, QTableWidgetItem(row[1]))
-                self.table.setItem(r_idx, 2, QTableWidgetItem(row[2]))
-                self.table.setItem(r_idx, 3, QTableWidgetItem(row[3]))
-                
-                # Cột Favorite
-                fav_text = "⭐" if row[4] else ""
-                # Căn giữa ngôi sao cho đẹp
-                fav_item = QTableWidgetItem(fav_text)
-                fav_item.setTextAlignment(Qt.AlignCenter)
-                self.table.setItem(r_idx, 4, fav_item)
-                
-                # Cột Note
-                note_text = row[5] if row[5] else ""
-                self.table.setItem(r_idx, 5, QTableWidgetItem(note_text))
+        for account in self.vault.accounts():
+            if query not in account.title.casefold() and query not in account.username.casefold():
+                continue
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            values = (account.id, account.title, account.username, category_label(account.category),
+                      "⭐" if account.is_favorite else "", account.note)
+            for column, text in enumerate(values):
+                self.table.setItem(row, column, QTableWidgetItem(text))
+            self.table.item(row, 4).setTextAlignment(Qt.AlignCenter)
+
+    def set_status(self, text, alert=False):
+        self.status.setText(text)
+        if alert:
+            QApplication.alert(self)  # nháy biểu tượng trên thanh taskbar, không cướp con trỏ
+
+    def update_autofill_button(self):
+        if not self.session.is_open:
+            return
+        if self.autofill.counting:
+            text = f"Hủy tự điền ({self.autofill.remaining})"
+        elif self.autofill.active:
+            text = "Đang điền, bấm để dừng"
+        else:
+            text = f"Tự điền ({self.vault.setting('autofill_delay')} giây)"
+        self.btn_autofill.setText(text)
+
+    def wipe(self):
+        """Bỏ mọi nội dung đang hiện, gọi khi khóa app."""
+        self.autofill.changed.disconnect(self.update_autofill_button)
+        self.search_bar.blockSignals(True)
+        self.search_bar.clear()
+        self.table.setRowCount(0)
+        self.status.clear()
+
+    # ------------------------------------------------------------ thao tác
+
+    def selected_id(self):
+        row = self.table.currentRow()
+        return self.table.item(row, 0).text() if row >= 0 else None
+
+    def _selected_or_warn(self):
+        account_id = self.selected_id()
+        if account_id is None:
+            dialogs.warn(self, "Chưa chọn tài khoản", "Hãy chọn một tài khoản trong bảng trước.")
+        return account_id
+
+    def show_context_menu(self, position):
+        account_id = self.selected_id()
+        if account_id is None:
+            return
+        menu = QMenu(self)
+        open_action = menu.addAction("Mở website")
+        chosen = menu.exec(self.table.viewport().mapToGlobal(position))
+        dialogs.dispose(menu)
+        if chosen is open_action and self.session.is_open:
+            self.open_website(account_id)
+
+    def open_website(self, account_id):
+        url = self.vault.get(account_id).url.strip()
+        if not url:
+            dialogs.info(self, "Chưa có địa chỉ", "Tài khoản này chưa có địa chỉ web.")
+            return
+        if not url.lower().startswith(("http://", "https://")):
+            url = "https://" + url
+        webbrowser.open(url)
 
     def add_account(self):
-        dlg = AccountDialog(self)
-        if dlg.exec():
+        if dialogs.run(AccountDialog(self.vault, parent=self)):
             self.load_data()
-
-    def open_settings(self):
-        dialog = SettingsDialog(self)
-        dialog.btn_export.clicked.connect(self.export_data)
-        dialog.btn_import.clicked.connect(self.import_data)
-        dialog.exec()
-
-    def export_data(self):
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Xuất dữ liệu",
-            "Vault_Export.json",
-            "JSON Files (*.json)"
-        )
-
-        if not file_path:
-            return
-
-        try:
-            count = backup.export_json(file_path)
-
-            QMessageBox.warning(
-                self,
-                "Xuất dữ liệu thành công",
-                f"Đã xuất {count} tài khoản ra file JSON.\n\n"
-                "LƯU Ý BẢO MẬT: File JSON này chứa mật khẩu chưa được mã hóa. "
-                "Hãy xóa nó ngay sau khi import vào máy mới!"
-            )
-        except Exception as error:
-            QMessageBox.critical(
-                self,
-                "Lỗi Export",
-                f"Đã xảy ra lỗi khi xuất file:\n{error}"
-            )
-
-    def import_data(self):
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Nhập dữ liệu",
-            "",
-            "JSON Files (*.json)"
-        )
-
-        if not file_path:
-            return
-
-        try:
-            count = backup.import_json(file_path)
-
-            QMessageBox.information(
-                self,
-                "Thành công",
-                f"Đã nạp thành công {count} tài khoản vào kho lưu trữ!"
-            )
-            self.load_data()
-        except Exception as error:
-            QMessageBox.critical(
-                self,
-                "Lỗi Import",
-                f"File không hợp lệ hoặc lỗi trong quá trình nạp:\n{error}"
-            )
 
     def edit_account(self):
-        selected = self.table.currentRow()
-        if selected < 0: return
-        acc_id = self.table.item(selected, 0).text()
-
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM accounts WHERE id=?", (acc_id,))
-        data = cursor.fetchone()
-        conn.close()
-
-        dlg = AccountDialog(self, data)
-        if dlg.exec():
+        account_id = self.selected_id()
+        if account_id and dialogs.run(AccountDialog(self.vault, self.vault.get(account_id), self)):
             self.load_data()
 
-    def action_handler(self, action):
-        selected = self.table.currentRow()
-        if selected < 0:
-            QMessageBox.warning(self, "Warning", "Please select an account first!")
-            return
-            
-        acc_id = self.table.item(selected, 0).text()
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT username, password FROM accounts WHERE id=?", (acc_id,))
-        data = cursor.fetchone()
-        conn.close()
+    def delete_account(self):
+        account_id = self._selected_or_warn()
+        if account_id and dialogs.ask(self, "Xóa tài khoản", "Chuyển tài khoản này vào thùng rác?",
+                                      "Chuyển vào thùng rác") and self.session.is_open:
+            self.vault.set_deleted(account_id, True)
+            self.load_data()
 
-        username = data[0]
-        password = CryptoManager.decrypt(data[1])
-
-        if action == 'copy_user':
-            pyperclip.copy(username)
-            QMessageBox.information(self, "Copied", "Username copied to clipboard!")
-        elif action == 'copy_pass':
-            pyperclip.copy(password)
-            QTimer.singleShot(20000, lambda: pyperclip.copy("")) # Tự xóa clipboard sau 20s
-            QMessageBox.information(self, "Copied", "Password copied! Clipboard will clear in 20s.")
-        elif action == 'autofill':
-            self.showMinimized() 
-            
-            # Kiểm tra xem user có bật tính năng Human Typing không
-            use_human_typing = ConfigManager.get('human_typing', '0') == '1'
-            
-            threading.Thread(target=perform_autofill, args=(username, password, use_human_typing)).start()
-        elif action == 'delete':
-            reply = QMessageBox.question(self, "Confirm", "Move this account to Recycle Bin?", QMessageBox.Yes | QMessageBox.No)
-            if reply == QMessageBox.Yes:
-                conn = sqlite3.connect(DB_PATH)
-                cursor = conn.cursor()
-                # THAY ĐỔI Ở ĐÂY: Dùng UPDATE thay vì DELETE
-                cursor.execute("UPDATE accounts SET is_deleted = 1 WHERE id=?", (acc_id,))
-                conn.commit()
-                conn.close()
-                self.load_data()
     def open_recycle_bin(self):
-        dlg = RecycleBinDialog(self)
-        dlg.exec()
-        self.load_data() # Khi đóng thùng rác, load lại bảng chính đề phòng user vừa Restore tài khoản
+        dialogs.run(RecycleBinDialog(self.vault, self))
+        if self.session.is_open:
+            self.load_data()
+
+    def copy_username(self):
+        account_id = self._selected_or_warn()
+        if account_id:
+            self._copy(self.clipboard.copy_plain, self.vault.get(account_id).username,
+                       "Đã chép username.")
+
+    def copy_password(self):
+        account_id = self._selected_or_warn()
+        if account_id:
+            self._copy(self.clipboard.copy_secret, self.vault.get(account_id).password,
+                       "Đã chép mật khẩu. Clipboard sẽ tự xóa sau 20 giây.")
+
+    def _copy(self, copy, text, message):
+        try:
+            copy(text)
+            self.set_status(message)
+        except Exception:
+            self.set_status("Không chép được vì app khác đang giữ clipboard. Hãy thử lại.")
+
+    # ------------------------------------------------------------- tự điền
+
+    def toggle_autofill(self):
+        if self.autofill.active:
+            self.autofill.cancel()
+            return
+        account_id = self._selected_or_warn()
+        if account_id:
+            self._start_autofill(account_id)
+
+    def autofill_from_hotkey(self):
+        """Người dùng đang ở cửa sổ khác, nên chỉ báo ở dòng trạng thái, không mở hộp thoại."""
+        if self.autofill.active:
+            self.autofill.cancel()
+        elif QApplication.activeModalWidget() is not None:
+            return
+        elif self.selected_id() is None:
+            self.set_status("Hãy chọn một tài khoản trong bảng trước khi bấm phím tắt.", alert=True)
+        else:
+            self._start_autofill(self.selected_id())
+
+    def _start_autofill(self, account_id):
+        def credentials():
+            account = self.vault.get(account_id)
+            return account.username, account.password
+
+        self.set_status("Hãy đặt con trỏ vào ô username của trang cần đăng nhập.")
+        self.showMinimized()
+        self.autofill.start(credentials, self.vault.setting("autofill_delay"),
+                            self.vault.setting("human_typing"))
+
+    # ------------------------------------------------------------- cài đặt
+
+    def open_settings(self):
+        # Nhả phím tắt khi mở Cài đặt, nếu không thì bấm phím đó trong ô đổi phím sẽ chạy tự điền
+        self.hotkey.unregister()
+        dialog = SettingsDialog(self.session, self._hotkey_free, self)
+        dialog.export_requested.connect(self.export_data)
+        dialog.import_requested.connect(self.import_data)
+        dialogs.run(dialog)
+        if self.session.is_open:
+            self.register_hotkey()
+            self.update_autofill_button()
+
+    def _hotkey_free(self, text):
+        free = self.hotkey.register(text)
+        self.hotkey.unregister()
+        return free
+
+    def register_hotkey(self):
+        text = self.vault.setting("hotkey")
+        if not self.hotkey.register(text):
+            self.set_status(f"Không dùng được phím tắt {text} vì app khác đang giữ. "
+                            "Bạn có thể đổi phím trong Cài đặt.")
+
+    # ------------------------------------------------------------- dữ liệu
+
+    def export_data(self):
+        file_path, _ = QFileDialog.getSaveFileName(self, "Xuất dữ liệu", "Vault_Export.json",
+                                                   "File JSON (*.json)")
+        if not file_path:
+            return
+        try:
+            count = backup.export_json(self.vault, file_path)
+        except VaultLocked:
+            return
+        except Exception as error:
+            dialogs.warn(self, "Không xuất được", f"Đã xảy ra lỗi khi xuất file:\n{error}")
+            return
+        dialogs.warn(self, "Đã xuất dữ liệu",
+                     f"Đã xuất {count} tài khoản.\n\nFile JSON này chứa mật khẩu chưa được mã hóa. "
+                     "Hãy xóa nó ngay sau khi dùng xong.")
+
+    def import_data(self):
+        file_path, _ = QFileDialog.getOpenFileName(self, "Nhập dữ liệu", "", "File JSON (*.json)")
+        if not file_path:
+            return
+        try:
+            count = backup.import_json(self.vault, file_path)
+        except VaultLocked:
+            return
+        except Exception as error:
+            dialogs.warn(self, "Không nhập được", f"File không hợp lệ hoặc lỗi khi nhập:\n{error}")
+            return
+        self.load_data()
+        dialogs.info(self, "Đã nhập", f"Đã nhập {count} tài khoản.")

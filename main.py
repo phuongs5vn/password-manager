@@ -2,16 +2,20 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from app.ui.login import LoginView
+from app.ui.controller import AppController
 from app.ui.theme import stylesheet
 from app.vault import ConfigManager, init_db
 
-if __name__ == "__main__":
+
+def main():
     init_db()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(True)
-    app.setStyleSheet(stylesheet(ConfigManager.get('theme', 'Dark Mode')))
+    app.setStyleSheet(stylesheet(ConfigManager.get("theme", "Dark Mode")))
+    controller = AppController()
+    controller.start()
+    return app.exec()
 
-    login = LoginView()
-    login.show()
-    sys.exit(app.exec())
+
+if __name__ == "__main__":
+    sys.exit(main())
