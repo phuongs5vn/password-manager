@@ -4,6 +4,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from app.ui.login import MINIMUM_SIZE, WINDOW_SIZE
+from app.ui.map_page import MapPage
 from app.ui.settings_page import SettingsPage
 from app.ui.vault_page import VaultPage
 from app.ui.widgets import APP_NAME, Choices, breakable, button, label, seal
@@ -21,6 +22,7 @@ class MainWindow(QWidget):
 
         self.status = label("", "soft", wrap=True)
         self.vault_page = VaultPage(session, autofill, clipboard, self.say)
+        self.map_page = MapPage(session, lambda account_id: self.vault_page.open_editor(account_id, links=True))
         self.settings_page = SettingsPage(session, self.hotkey_free, self.say)
         self.settings_page.saved.connect(self._settings_saved)
         self.settings_page.data_changed.connect(self.vault_page.load_data)
@@ -55,11 +57,13 @@ class MainWindow(QWidget):
         self.vault_page.table.setFocus()
 
     def _pages(self):
-        return ("Kho", self.vault_page), ("Cài đặt", self.settings_page)
+        return ("Kho", self.vault_page), ("Bản đồ", self.map_page), ("Cài đặt", self.settings_page)
 
     def show_page(self, page):
         if page is self.settings_page:
             page.load_values()  # bỏ những thay đổi chưa lưu ở lần xem trước
+        elif page is self.map_page:
+            page.load()
         self.stack.setCurrentWidget(page)
         self.nav.select(self.nav.buttons[self.stack.currentIndex()])
 
@@ -76,6 +80,7 @@ class MainWindow(QWidget):
     def wipe(self):
         """Bỏ mọi nội dung đang hiện, gọi khi khóa app."""
         self.vault_page.wipe()
+        self.map_page.wipe()
         self.status.clear()
 
     def show_opening_notes(self):

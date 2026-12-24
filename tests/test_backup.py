@@ -79,7 +79,7 @@ def test_json_export_has_every_field(vault, empty, tmp_path):
     path = tmp_path / "xuat.json"
     assert backup.export_json(vault, path) == 2
     items = json.loads(path.read_text(encoding="utf-8"))["accounts"]
-    assert set(items[0]) == set(Account().to_dict())
+    assert set(items[0]) == {"id", *Account().to_dict()}
     assert items[0]["url"] == "https://mau.example" and items[0]["is_favorite"] is True
     backup.apply_import(empty, backup.read_file(path), False)
     assert plain(empty.accounts()) == plain(vault.accounts())

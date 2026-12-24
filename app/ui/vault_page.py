@@ -177,9 +177,18 @@ class VaultPage(QWidget):
 
     def edit_account(self):
         account_id = self._selected_or_warn()
-        if account_id and dialogs.run(AccountDialog(self.vault, self.clipboard.copy_secret,
-                                                    self.vault.get(account_id), self)):
+        if account_id:
+            self.open_editor(account_id)
+
+    def open_editor(self, account_id, links=False):
+        """Mở phần sửa, links=True thì mở thẳng phần Đường vào. Trả về True nếu đã lưu."""
+        dialog = AccountDialog(self.vault, self.clipboard.copy_secret, self.vault.get(account_id), self.window())
+        if links:
+            dialog.tabs.setCurrentWidget(dialog.links_tab)
+        saved = dialogs.run(dialog)
+        if saved:
             self.load_data()
+        return saved
 
     def delete_account(self):
         account_id = self._selected_or_warn()

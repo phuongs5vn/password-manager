@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,9 +20,10 @@ from app.ui.login import LoginView, WelcomeView
 from app.ui.migration_dialog import MigrationDialog
 from app.typist import Target
 from app.ui.chooser import Chooser
+from app.ui.links_form import AnchorsDialog
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
-from app.vault import Account
+from app.vault import Account, Anchor
 from app.windows import Window
 
 from tests.conftest import unlock
@@ -42,6 +44,12 @@ def window(controller):
     for title, category in (("Gmail chính", "Email"), ("Ngân hàng Mẫu", "Bank"), ("GitHub", "Work"),
                             ("Facebook", "Social"), ("Steam", "Game"), ("Trường", "Study")):
         vault.save(Account(title=title, username="ten.dang.nhap@example.com", password="Giả-1", category=category))
+    sim = vault.save_anchor(Anchor(name="SIM có cái tên khá dài để thử")).id
+    [mail] = [a for a in vault.accounts() if a.title == "Gmail chính"]
+    vault.save(replace(mail, second_factors=(sim,), recovery=(sim,)))
+    [game] = [a for a in vault.accounts() if a.title == "Steam"]
+    vault.save(replace(game, has_password=False, sign_in_with=(mail.id,)))
+    controller.window.map_page.lost = {sim}
     controller.window.vault_page.load_data()
     controller.window.resize(*SMALL)
     return controller.window
@@ -52,7 +60,7 @@ def all_dialogs(controller, tmp_path):
     return [AccountDialog(vault, None), AccountDialog(vault, None, vault.accounts()[0]),
             PasswordGeneratorDialog(None), RecycleBinDialog(vault), ChangePasswordDialog(vault),
             BackupPasswordDialog(), MigrationDialog(tmp_path / "cu.db", tmp_path / "moi.db"),
-            chooser(vault.accounts()), chooser([])]
+            chooser(vault.accounts()), chooser([]), AnchorsDialog(vault)]
 
 
 def chooser(found):

@@ -285,7 +285,7 @@ def test_locking_closes_the_chooser_and_types_nothing(controller, open_chooser, 
 
 def test_script_presets_and_custom_text(dash, messages):
     dialog = AccountDialog(dash.vault, None, dash.vault.accounts()[0])
-    dialog.tabs.setCurrentIndex(1)
+    dialog.tabs.setCurrentWidget(dialog.fill_tab)
     assert dialog._sequence() == "" and not dialog.custom_input.isVisibleTo(dialog)
     dialog.sequence_input.choose(sequence.TWO_PAGES)
     dialog.extra_urls_input.setPlainText("https://accounts.google.com\n\n  https://b.example ")
@@ -295,7 +295,7 @@ def test_script_presets_and_custom_text(dash, messages):
     assert saved.extra_urls == ("https://accounts.google.com", "https://b.example")
 
     dialog = AccountDialog(dash.vault, None, saved)
-    dialog.tabs.setCurrentIndex(1)
+    dialog.tabs.setCurrentWidget(dialog.fill_tab)
     assert dialog.sequence_input.currentData() == sequence.TWO_PAGES
     dialog.sequence_input.setCurrentIndex(dialog.sequence_input.count() - 1)
     assert dialog.custom_input.isVisibleTo(dialog)

@@ -151,7 +151,7 @@ def test_new_fields_go_through_backup_and_json(old, tmp_path):
     backup.write_backup(vault, tmp_path / "luu.pmbackup", "mật khẩu sao lưu giả")
     assert account in backup.read_file(tmp_path / "luu.pmbackup", "mật khẩu sao lưu giả").accounts
     backup.export_json(vault, tmp_path / "xuat.json")
-    assert replace(account, id="") in backup.read_file(tmp_path / "xuat.json").accounts
+    assert account in backup.read_file(tmp_path / "xuat.json").accounts
 
 
 @pytest.mark.parametrize("field, value", [("extra_urls", "https://a.example"), ("programs", [1]), ("extra_urls", {"a": 1})])

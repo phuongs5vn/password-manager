@@ -5,8 +5,9 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLineEdit, QPlainTextEdit
 from app import sequence
 from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
+from app.ui.links_form import LinksForm
 from app.ui.secret_edit import SecretLineEdit
-from app.ui.widgets import Dialog, Dropdown, button, label, tab_widget
+from app.ui.widgets import Dialog, Dropdown, button, label, scroll, tab_widget
 from app.vault import Account
 
 # Kho lưu tên gốc bên trái, giao diện hiện tên bên phải
@@ -25,7 +26,10 @@ class AccountDialog(Dialog):
         self.copy_secret = copy_secret
         self.original = account or Account(category="Social")
         self.tabs = tab_widget()
-        for title, tab in (("Thông tin", self._info_tab()), ("Tự điền", self._autofill_tab())):
+        self.links_form = LinksForm(vault, self.original)
+        self.links_tab, self.fill_tab = scroll(self.links_form), self._autofill_tab()
+        for title, tab in (("Thông tin", self._info_tab()), ("Đường vào", self.links_tab),
+                           ("Tự điền", self.fill_tab)):
             self.tabs.addTab(tab, title)
         self.btn_save = button("Lưu tài khoản", self.save_data, "primary")
         self.btn_save.setDefault(True)
@@ -138,7 +142,7 @@ class AccountDialog(Dialog):
                        is_favorite=self.fav_checkbox.isChecked(), fill_sequence=self._sequence(),
                        extra_urls=tuple(line.strip() for line in self.extra_urls_input.toPlainText().splitlines()
                                         if line.strip()),
-                       programs=self.programs)
+                       programs=self.programs, **self.links_form.values())
 
     def _note(self):
         # Ô một dòng biến xuống dòng thành dấu cách; chưa sửa thì trả lại đúng ghi chú gốc
@@ -146,13 +150,17 @@ class AccountDialog(Dialog):
         return self.original.note if self.note_input.text() == shown else self.note_input.text()
 
     def save_data(self):
-        if not self.title_input.text().strip() or not self.password_input.text():
-            dialogs.warn(self, "Thiếu thông tin", "Cần có tên và mật khẩu.")
+        if not self.title_input.text().strip():
+            dialogs.warn(self, "Thiếu thông tin", "Cần có tên.")
+            return
+        if not self.password_input.text() and self.links_form.has_password.isChecked():
+            dialogs.warn(self, "Thiếu thông tin", "Cần có mật khẩu. Nếu tài khoản này không đăng nhập bằng mật khẩu "
+                                                  "thì hãy bỏ dấu ở phần Đường vào.")
             return
         try:
             sequence.parse(self._sequence())
         except ValueError as error:
-            self.tabs.setCurrentIndex(1)
+            self.tabs.setCurrentWidget(self.fill_tab)
             dialogs.warn(self, "Kịch bản tự điền chưa đúng", str(error))
             return
         if dialogs.attempt(self, "Chưa lưu tài khoản", lambda: self.vault.save(self.account())):

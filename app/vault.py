@@ -24,6 +24,8 @@ DEFAULT_SETTINGS = {
     "autofill_delay": 3,
     "hotkey": "Ctrl+Shift+A",
 }
+ANCHOR_KINDS = ("sim", "device")
+LINK_FIELDS = ("sign_in_with", "second_factors", "recovery")
 SCHEMA = """
 CREATE TABLE meta    (key TEXT PRIMARY KEY, value BLOB NOT NULL);
 CREATE TABLE prefs   (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -71,6 +73,12 @@ class Account:
     extra_urls: tuple = ()         # trang khác cũng dùng tài khoản này để đăng nhập
     fill_sequence: str = ""        # kịch bản tự điền, trống là kiểu một trang
     programs: tuple = ()           # phần mềm đã ghi nhớ cho tài khoản này
+    # Đường vào, xem links.py. Các tuple chứa id của tài khoản hoặc điểm tựa.
+    has_password: bool = True
+    sign_in_with: tuple = ()
+    second_factors: tuple = ()
+    has_backup_codes: bool = False
+    recovery: tuple = ()
 
     def to_dict(self):
         data = asdict(self)
@@ -87,6 +95,24 @@ class Account:
     @property
     def identity(self):
         return self.title, self.username, self.url
+
+    @property
+    def linked_ids(self):
+        return {way for name in LINK_FIELDS for way in getattr(self, name)}
+
+    def with_links(self, change):
+        """Bản sao có mọi id trong Đường vào đi qua change(id). Trả về None thì bỏ liên kết đó."""
+        return replace(self, **{name: tuple(dict.fromkeys(
+            new for new in map(change, getattr(self, name)) if new)) for name in LINK_FIELDS})
+
+
+@dataclass
+class Anchor:
+    """Điểm tựa: một chiếc SIM hoặc một thiết bị."""
+
+    id: str = ""
+    name: str = ""
+    kind: str = "sim"  # sim hoặc device
 
 
 def now():
@@ -117,6 +143,7 @@ class Vault:
     def _forget(self):
         self._data_key = None
         self._accounts = {}
+        self._anchors = {}
         self._settings = {}
         self._settings_id = None
 
@@ -263,9 +290,11 @@ class Vault:
                     data_key, blob, f"pm2|{vault_id}|{kind}|{record_id}".encode()))
                 if kind == "account":
                     self._accounts[record_id] = Account.from_dict(record_id, data)
+                elif kind == "anchor":
+                    self._anchors[record_id] = Anchor(record_id, data["name"], data["kind"])
                 elif kind == "settings":
                     self._settings, self._settings_id = data, record_id
-            except (crypto.InvalidTag, ValueError, TypeError, AttributeError):
+            except (crypto.InvalidTag, ValueError, TypeError, AttributeError, KeyError):
                 self.damaged += 1
         self._data_key = data_key
         if self.upgraded_copy:
@@ -361,11 +390,14 @@ class Vault:
     def _write(self, records, prefs=None):
         """records gồm (loại, id, dữ liệu). Mọi thứ nằm trong một transaction."""
         with self._transaction() as conn:
-            conn.executemany(
-                "INSERT OR REPLACE INTO records (id, kind, blob) VALUES (?, ?, ?)",
-                [(rid, kind, self._seal_record(self._data_key, self._vault_id, kind, rid, data))
-                 for kind, rid, data in records])
+            self._put(conn, records)
             conn.executemany("INSERT OR REPLACE INTO prefs VALUES (?, ?)", (prefs or {}).items())
+
+    def _put(self, conn, records):
+        conn.executemany(
+            "INSERT OR REPLACE INTO records (id, kind, blob) VALUES (?, ?, ?)",
+            [(rid, kind, self._seal_record(self._data_key, self._vault_id, kind, rid, data))
+             for kind, rid, data in records])
 
     # ------------------------------------------------------------- tài khoản
 
@@ -382,7 +414,7 @@ class Vault:
         self._require_open()
         return replace(self._accounts[account_id])
 
-    def add_many(self, accounts, settings=None):
+    def add_many(self, accounts, settings=None, anchors=()):
         """Thêm nguyên trạng, giữ mọi ngày tháng. id trống hoặc đã có thì cấp id mới.
 
         settings là cài đặt cần ghi cùng lúc, dùng khi khôi phục bản sao lưu.
@@ -395,11 +427,13 @@ class Vault:
                 account_id = str(uuid.uuid4())
             added[account_id] = replace(account, id=account_id)
         records = [("account", rid, a.to_dict()) for rid, a in added.items()]
+        records += [("anchor", a.id, {"name": a.name, "kind": a.kind}) for a in anchors]
         merged, settings_id = self._merge_settings(settings or {})
         if settings:
             records.append(("settings", settings_id, merged))
         self._write(records)
         self._accounts.update(added)
+        self._anchors.update((a.id, replace(a)) for a in anchors)
         if settings:
             self._settings, self._settings_id = merged, settings_id
 
@@ -420,16 +454,46 @@ class Vault:
         self.save(replace(self.get(account_id), is_deleted=deleted))
 
     def _delete(self, ids):
+        """Xóa hẳn tài khoản hoặc điểm tựa, và gỡ mọi liên kết trỏ đến chúng."""
+        ids = set(ids)
+        changed = [a.with_links(lambda way: None if way in ids else way) for a in self.linked_to(ids)]
         with self._transaction() as conn:
             conn.executemany("DELETE FROM records WHERE id = ?", [(rid,) for rid in ids])
-        for account_id in ids:
-            del self._accounts[account_id]
+            self._put(conn, [("account", a.id, a.to_dict()) for a in changed])
+        self._accounts.update((a.id, a) for a in changed)
+        for record_id in ids:
+            self._accounts.pop(record_id, None)
+            self._anchors.pop(record_id, None)
+
+    def linked_to(self, ids):
+        """Các tài khoản có Đường vào trỏ đến một trong các id này, không kể chính chúng."""
+        self._require_open()
+        ids = set(ids)
+        return [replace(a) for a in self._accounts.values() if a.id not in ids and a.linked_ids & ids]
 
     def delete(self, account_id):
         self._delete([account_id])
 
     def empty_trash(self):
         self._delete([a.id for a in self.accounts(deleted=True)])
+
+    # --------------------------------------------------------------- điểm tựa
+
+    def anchors(self):
+        """SIM đứng trước, rồi theo tên."""
+        self._require_open()
+        return sorted((replace(a) for a in self._anchors.values()),
+                      key=lambda a: (a.kind != "sim", a.name.casefold()))
+
+    def save_anchor(self, anchor):
+        self._require_open()
+        anchor = replace(anchor, id=anchor.id or str(uuid.uuid4()))
+        self._write([("anchor", anchor.id, {"name": anchor.name, "kind": anchor.kind})])
+        self._anchors[anchor.id] = anchor
+        return replace(anchor)
+
+    def delete_anchor(self, anchor_id):
+        self._delete([anchor_id])
 
     # --------------------------------------------------------------- cài đặt
 

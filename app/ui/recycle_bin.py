@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
 
 from app.ui import dialogs
+from app.ui.links_form import deletion_warning
 from app.ui.widgets import Dialog, account_table, button, card, label
 
 
@@ -44,12 +45,14 @@ class RecycleBinDialog(Dialog):
     def delete_permanently(self):
         account_id = self._selected_id()
         if account_id and dialogs.ask(self, "Xóa vĩnh viễn",
-                                      "Xóa hẳn tài khoản này? Không thể hoàn tác.", "Xóa hẳn"):
+                                      "Xóa hẳn tài khoản này? Không thể hoàn tác."
+                                      + deletion_warning(self.vault, [account_id]), "Xóa hẳn"):
             self._change("Chưa xóa được", lambda: self.vault.delete(account_id))
 
     def empty_bin(self):
         if self.table.rowCount() and dialogs.ask(
-                self, "Dọn thùng rác", "Xóa hẳn mọi thứ trong thùng rác? Không thể hoàn tác.", "Xóa hết"):
+                self, "Dọn thùng rác", "Xóa hẳn mọi thứ trong thùng rác? Không thể hoàn tác."
+                + deletion_warning(self.vault, [a.id for a in self.vault.accounts(deleted=True)]), "Xóa hết"):
             self._change("Chưa xóa được", self.vault.empty_trash)
 
     def _change(self, error_title, action):

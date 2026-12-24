@@ -2,11 +2,14 @@
 import base64
 import json
 import os
+import uuid
 from collections import namedtuple
+from dataclasses import replace
 from pathlib import Path
 
 from app import crypto
-from app.vault import DEFAULT_SETTINGS, Account, VaultError, password_problem
+from app.vault import (ANCHOR_KINDS, DEFAULT_SETTINGS, LINK_FIELDS, Account, Anchor, VaultError,
+                       password_problem)
 
 BACKUP_FORMAT = "password-manager-backup"
 JSON_FORMAT = "password-manager-json"
@@ -16,10 +19,10 @@ AAD = b"pm2|backup"
 
 TEXT_FIELDS = ("title", "username", "password", "url", "note", "category", "created_at",
                "password_changed_at", "fill_sequence")
-LIST_FIELDS = ("extra_urls", "programs")
-FLAG_FIELDS = ("is_favorite", "is_deleted")
+LIST_FIELDS = ("extra_urls", "programs", *LINK_FIELDS)
+FLAG_FIELDS = {"is_favorite": False, "is_deleted": False, "has_password": True, "has_backup_codes": False}
 
-Imported = namedtuple("Imported", "accounts settings")
+Imported = namedtuple("Imported", "accounts settings anchors", defaults=((),))
 
 
 class BackupError(VaultError):
@@ -60,7 +63,9 @@ def write_backup(vault, path, password):
         raise BackupError(problem)
     accounts = vault.all_accounts()
     settings = {k: v for k, v in vault.settings().items() if k in DEFAULT_SETTINGS}
+    anchors = vault.anchors()
     records = [{"kind": "account", "id": a.id, "data": a.to_dict()} for a in accounts]
+    records += [{"kind": "anchor", "id": a.id, "data": _anchor_dict(a)} for a in anchors]
     records.append({"kind": "settings", "data": settings})
     salt = crypto.random_salt()
     key = crypto.derive_key(password, salt, crypto.KDF)
@@ -69,7 +74,7 @@ def write_backup(vault, path, password):
                "salt": base64.b64encode(salt).decode(), "data": base64.b64encode(data).decode()}
 
     def check(temp):
-        if read_file(temp, password) != Imported(accounts, settings):
+        if read_file(temp, password) != Imported(accounts, settings, anchors):
             raise BackupError("Bản sao lưu vừa ghi không khớp với kho.")
 
     _write(vault, path, content, check)
@@ -80,8 +85,13 @@ def export_json(vault, path):
     """Xuất mọi trường của các tài khoản đang dùng, KHÔNG mã hóa. Trả về số tài khoản."""
     accounts = vault.accounts()
     _write(vault, path, {"format": JSON_FORMAT, "version": VERSION,
-                         "accounts": [a.to_dict() for a in accounts]})
+                         "accounts": [{"id": a.id, **a.to_dict()} for a in accounts],
+                         "anchors": [{"id": a.id, **_anchor_dict(a)} for a in vault.anchors()]})
     return len(accounts)
+
+
+def _anchor_dict(anchor):
+    return {"name": anchor.name, "kind": anchor.kind}
 
 
 # ------------------------------------------------------------------------ đọc
@@ -102,7 +112,7 @@ def read_file(path, password=None):
     if content.get("version") not in READABLE:
         raise BackupError("File này do phiên bản khác của app tạo ra.")
     if kind == JSON_FORMAT:
-        return Imported(_accounts(content.get("accounts")), {})
+        return Imported(_accounts(content.get("accounts")), {}, _anchors(content.get("anchors") or []))
     if password is None:
         raise NeedPassword
     return _read_backup(content, password)
@@ -119,13 +129,25 @@ def _read_backup(content, password):
     records = json.loads(data)["records"]
     accounts = _accounts([{**r["data"], "id": r["id"]} for r in records if r["kind"] == "account"])
     settings = next((r["data"] for r in records if r["kind"] == "settings"), {})
-    return Imported(accounts, {k: v for k, v in settings.items() if k in DEFAULT_SETTINGS})
+    anchors = _anchors([{**r["data"], "id": r["id"]} for r in records if r["kind"] == "anchor"])
+    return Imported(accounts, {k: v for k, v in settings.items() if k in DEFAULT_SETTINGS}, anchors)
 
 
 def _accounts(items):
     if not isinstance(items, list):
         raise BackupError("File thiếu danh sách tài khoản.")
     return [_account(item, number) for number, item in enumerate(items, 1)]
+
+
+def _anchors(items):
+    try:
+        anchors = [Anchor(item["id"], item["name"], item["kind"]) for item in items]
+    except (KeyError, TypeError):
+        anchors = None
+    if anchors is None or not all(isinstance(text, str) and text for a in anchors for text in (a.id, a.name)) \
+            or any(a.kind not in ANCHOR_KINDS for a in anchors):
+        raise BackupError("File có điểm tựa không hợp lệ.")
+    return anchors
 
 
 def _account(item, number):
@@ -137,11 +159,11 @@ def _account(item, number):
         if value is not None and not isinstance(value, str):
             raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
         values[name] = value or ""
-    for name in FLAG_FIELDS:
-        value = item.get(name, False)
+    for name, default in FLAG_FIELDS.items():
+        value = item.get(name)
         if value not in (True, False, None):
             raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
-        values[name] = bool(value)
+        values[name] = default if value is None else bool(value)
     for name in LIST_FIELDS:
         value = item.get(name) or []
         if not isinstance(value, list) or not all(isinstance(text, str) for text in value):
@@ -169,7 +191,30 @@ def count_duplicates(vault, accounts):
 def apply_import(vault, imported, keep_duplicates):
     """Ghi tất cả trong một transaction. Không bao giờ sửa tài khoản đang có. Trả về số đã thêm."""
     current = vault.all_accounts()
-    existing = {a.identity for a in current}
+    existing = {a.identity: a.id for a in reversed(current)}
     accounts = [a for a in imported.accounts if keep_duplicates or a.identity not in existing]
-    vault.add_many(accounts, None if current else imported.settings)  # cài đặt chỉ vào kho trống
+    # Trong file, Đường vào trỏ theo id của file. Vào kho thì mỗi mục có thể mang id khác.
+    ids = {a.id: existing[a.identity] for a in imported.accounts if a.id and a.identity in existing}
+    anchors, known = [], {(a.name, a.kind): a.id for a in vault.anchors()}
+    taken = {a.id for a in current} | set(known.values())
+    for anchor in imported.anchors:
+        key = (anchor.name, anchor.kind)
+        if key not in known:
+            known[key] = _free_id(anchor.id, taken)
+            anchors.append(replace(anchor, id=known[key]))
+        ids[anchor.id] = known[key]
+    renamed = []
+    for account in accounts:
+        renamed.append(replace(account, id=_free_id(account.id, taken)))
+        if account.id:
+            ids[account.id] = renamed[-1].id
+    vault.add_many([a.with_links(ids.get) for a in renamed],
+                   None if current else imported.settings, anchors)  # cài đặt chỉ vào kho trống
     return len(accounts)
+
+
+def _free_id(wanted, taken):
+    """Giữ id cũ nếu chưa ai dùng. Ghi luôn id vừa cấp vào taken."""
+    found = wanted if wanted and wanted not in taken else str(uuid.uuid4())
+    taken.add(found)
+    return found

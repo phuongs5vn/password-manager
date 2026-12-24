@@ -232,6 +232,15 @@ class FlowLayout(QLayout):
         return y + row - rect.y()
 
 
+def clear_layout(layout):
+    while (item := layout.takeAt(0)) is not None:
+        widget = item.widget()
+        if widget is not None:
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+
+
 def flow(*widgets, spacing=8):
     holder = QWidget()
     layout = FlowLayout(holder, spacing)
