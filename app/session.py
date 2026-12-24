@@ -38,7 +38,11 @@ class Session(QObject):
         return self.vault.is_open
 
     def create(self, password):
-        self.vault = Vault.create(self.vault.path, password)
+        self.adopt(Vault.create(self.vault.path, password))
+
+    def adopt(self, vault):
+        """Nhận một kho vừa tạo và đang mở."""
+        self.vault = vault
         self._opened()
 
     def unlock_password(self, password):

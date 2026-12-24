@@ -6,7 +6,7 @@ import keyboard
 import pyperclip
 import pytest
 
-from app import autofill, crypto
+from app import autofill, crypto, paths
 from app.autofill import Autofill, GlobalHotkey, SecretClipboard, Window
 from app.session import Session
 from app.ui import dialogs
@@ -21,6 +21,7 @@ def isolated(tmp_path, monkeypatch):
     """Mọi test chạy trong thư mục tạm, không chạm kho thật, phím thật hay clipboard thật."""
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paths, "app_dir", lambda: tmp_path / "app")
 
     def blocked(*args, **kwargs):
         raise AssertionError("Test không được đụng tới bàn phím hay clipboard thật")

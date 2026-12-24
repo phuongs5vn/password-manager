@@ -1,7 +1,9 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
+from app import legacy
 from app.ui import dialogs
+from app.ui.migration_dialog import MigrationDialog, choose_file
 from app.ui.password_form import NewPasswordForm
 from app.vault import VaultError
 
@@ -74,11 +76,33 @@ class WelcomeView(QWidget):
         self.form = NewPasswordForm("Mật khẩu chính:")
         self.btn_create = QPushButton("Tạo kho mới")
         self.btn_create.clicked.connect(self.create)
-        self.layout_ = QVBoxLayout(self)
-        for widget in (_heading("Tạo kho mật khẩu"), self.notice, self.form, self.btn_create):
-            self.layout_.addWidget(widget)
+        self.legacy_path = legacy.find()
+        self.btn_migrate = QPushButton("Chuyển kho cũ này sang")
+        self.btn_migrate.clicked.connect(lambda: self.migrate(self.legacy_path))
+        self.btn_choose = QPushButton("Chuyển từ một file kho cũ khác…")
+        self.btn_choose.clicked.connect(lambda: self.migrate(choose_file(self)))
+        found = QLabel(f"Tìm thấy kho của bản cũ tại:\n{self.legacy_path}")
+        found.setWordWrap(True)
+
+        layout = QVBoxLayout(self)
+        if self.legacy_path:
+            for widget in (_heading("Chuyển kho cũ"), found, self.btn_migrate):
+                layout.addWidget(widget)
+        for widget in (_heading("Tạo kho mới"), self.notice, self.form, self.btn_create, self.btn_choose):
+            layout.addWidget(widget)
+
+    def migrate(self, path):
+        if path is None:
+            return
+        dialog = MigrationDialog(path, self.session.vault.path, self)
+        if dialogs.run(dialog):
+            self.session.adopt(dialog.vault)
 
     def create(self):
+        if self.legacy_path and not dialogs.ask(
+                self, "Tạo kho trống?", "App đã tìm thấy kho cũ của bạn. Nếu tạo kho mới thì kho này sẽ trống, "
+                "và app không tự mời chuyển kho cũ nữa.", "Vẫn tạo kho trống"):
+            return
         problem = self.form.problem()
         if problem:
             dialogs.warn(self, "Chưa tạo được kho", problem)

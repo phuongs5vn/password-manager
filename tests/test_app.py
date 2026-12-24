@@ -6,10 +6,12 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
+from app import legacy
 from app.ui import dashboard as dashboard_module
 from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog
 from app.ui.login import LoginView, WelcomeView
+from app.ui.migration_dialog import MigrationDialog
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.settings_dialog import SettingsDialog
@@ -313,3 +315,35 @@ def test_pin_through_the_screens(controller, dash, qtbot, messages):
     login.process_auth()
     assert login.password_input.placeholderText() == "Mật khẩu chính"
     assert titles(unlock(controller)) == ["Facebook"]
+
+
+# ---------------------------------------------------------------- chuyển kho cũ
+
+def test_migration_through_the_screens(controller, tmp_path, monkeypatch, messages, qtbot):
+    from tests.test_legacy import OLD_PASSWORD, OldVault
+    old = OldVault(tmp_path / "app" / "vault.db")
+    old.build()
+    welcome = WelcomeView(controller.session)  # app_dir của test trỏ tới tmp_path/app
+    qtbot.addWidget(welcome)
+    assert welcome.legacy_path == old.path
+
+    messages.answer = False
+    welcome.create()  # có kho cũ thì hỏi lại trước khi tạo kho trống
+    assert "trống" in messages[-1][0] and not controller.session.vault.exists()
+
+    def fill(dialog):
+        dialog.old_secret.setText("sai")
+        dialog.form.first.setText(PASSWORD)
+        dialog.form.second.setText(PASSWORD)
+        dialog.form.understood.setChecked(True)
+        dialog.migrate()
+        assert "còn nguyên" in messages[-1][1] and dialog.vault is None
+        dialog.old_secret.setText(OLD_PASSWORD)
+        dialog.migrate()
+        return dialog.result()
+
+    monkeypatch.setattr(MigrationDialog, "exec", fill)
+    welcome.migrate(welcome.legacy_path)
+    assert "2 tài khoản, cùng 1 mục" in messages[-1][1] and "không cần" in messages[-1][1]
+    assert titles(controller.dashboard) == ["Facebook", "Ngân hàng Mẫu"]
+    assert legacy.fingerprint(old.path) == old.before
