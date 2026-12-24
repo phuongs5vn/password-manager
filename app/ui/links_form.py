@@ -33,12 +33,17 @@ def join_names(names):
 
 
 def deletion_warning(vault, ids):
-    """Câu báo trước khi xóa hẳn: những tài khoản nào sẽ mất liên kết."""
+    """Câu báo trước khi xóa hẳn: nhật ký nào mất theo và những tài khoản nào sẽ mất liên kết."""
+    ids = list(ids)
+    text = ""
+    entries, photos = vault.journal_size(ids)
+    if entries:
+        text += f"\n\n{entries} mục nhật ký{f' và {photos} ảnh' if photos else ''} cũng mất theo."
     linked = vault.linked_to(ids)
-    if not linked:
-        return ""
-    return (f"\n\n{len(linked)} tài khoản khác có Đường vào trỏ tới mục bị xóa: "
-            f"{join_names(account.title for account in linked)}. Các liên kết đó sẽ được gỡ.")
+    if linked:
+        text += (f"\n\n{len(linked)} tài khoản khác có Đường vào trỏ tới mục bị xóa: "
+                 f"{join_names(account.title for account in linked)}. Các liên kết đó sẽ được gỡ.")
+    return text
 
 
 class LinkPicker(QWidget):

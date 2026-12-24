@@ -5,10 +5,11 @@ import os
 import uuid
 from collections import namedtuple
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 from app import crypto
-from app.vault import (ANCHOR_KINDS, DEFAULT_SETTINGS, LINK_FIELDS, Account, Anchor, VaultError,
+from app.vault import (ANCHOR_KINDS, DEFAULT_SETTINGS, LINK_FIELDS, Account, Anchor, Entry, VaultError,
                        password_problem)
 
 BACKUP_FORMAT = "password-manager-backup"
@@ -18,11 +19,12 @@ READABLE = (1, 2)  # bản 1.1 ghi số 1, thiếu các trường mới
 AAD = b"pm2|backup"
 
 TEXT_FIELDS = ("title", "username", "password", "url", "note", "category", "created_at",
-               "password_changed_at", "fill_sequence")
+               "password_changed_at", "fill_sequence", "founded_on")
 LIST_FIELDS = ("extra_urls", "programs", *LINK_FIELDS)
 FLAG_FIELDS = {"is_favorite": False, "is_deleted": False, "has_password": True, "has_backup_codes": False}
 
-Imported = namedtuple("Imported", "accounts settings anchors", defaults=((),))
+Imported = namedtuple("Imported", "accounts settings anchors journal images", defaults=((), (), {}))
+Saved = namedtuple("Saved", "accounts entries photos broken_photos")
 
 
 class BackupError(VaultError):
@@ -57,15 +59,30 @@ def _write(vault, path, content, check=None):
 
 
 def write_backup(vault, path, password):
-    """Sao lưu mọi tài khoản, kể cả thùng rác, và cài đặt. Trả về số tài khoản."""
+    """Sao lưu mọi tài khoản, kể cả thùng rác, cùng nhật ký, ảnh và cài đặt. Trả về số lượng đã ghi.
+
+    Ảnh hỏng không chặn việc sao lưu: mục nhật ký vẫn được ghi, chỉ thiếu ảnh.
+    """
     problem = password_problem(password)
     if problem:
         raise BackupError(problem)
     accounts = vault.all_accounts()
     settings = {k: v for k, v in vault.settings().items() if k in DEFAULT_SETTINGS}
     anchors = vault.anchors()
+    journal, images, broken = [], {}, 0
+    for entry in (e for a in accounts for e in vault.journal(a.id)):
+        if entry.image:
+            try:
+                images[entry.image] = vault.image(entry.image)
+            except VaultError:
+                entry.image = ""
+                broken += 1
+        journal.append(entry)
     records = [{"kind": "account", "id": a.id, "data": a.to_dict()} for a in accounts]
     records += [{"kind": "anchor", "id": a.id, "data": _anchor_dict(a)} for a in anchors]
+    records += [{"kind": "journal", "id": e.id, "data": e.to_dict()} for e in journal]
+    records += [{"kind": "image", "id": image_id, "data": base64.b64encode(photo).decode()}
+                for image_id, photo in images.items()]
     records.append({"kind": "settings", "data": settings})
     salt = crypto.random_salt()
     key = crypto.derive_key(password, salt, crypto.KDF)
@@ -74,19 +91,21 @@ def write_backup(vault, path, password):
                "salt": base64.b64encode(salt).decode(), "data": base64.b64encode(data).decode()}
 
     def check(temp):
-        if read_file(temp, password) != Imported(accounts, settings, anchors):
+        if read_file(temp, password) != Imported(accounts, settings, anchors, journal, images):
             raise BackupError("Bản sao lưu vừa ghi không khớp với kho.")
 
     _write(vault, path, content, check)
-    return len(accounts)
+    return Saved(len(accounts), len(journal), len(images), broken)
 
 
 def export_json(vault, path):
-    """Xuất mọi trường của các tài khoản đang dùng, KHÔNG mã hóa. Trả về số tài khoản."""
+    """Xuất mọi trường và phần chữ của nhật ký, KHÔNG mã hóa, không gồm thùng rác. Trả về số tài khoản."""
     accounts = vault.accounts()
     _write(vault, path, {"format": JSON_FORMAT, "version": VERSION,
                          "accounts": [{"id": a.id, **a.to_dict()} for a in accounts],
-                         "anchors": [{"id": a.id, **_anchor_dict(a)} for a in vault.anchors()]})
+                         "anchors": [{"id": a.id, **_anchor_dict(a)} for a in vault.anchors()],
+                         "journal": [{"account": e.account_id, "date": e.date, "text": e.text}
+                                     for a in accounts for e in vault.journal(a.id) if e.text]})
     return len(accounts)
 
 
@@ -112,7 +131,9 @@ def read_file(path, password=None):
     if content.get("version") not in READABLE:
         raise BackupError("File này do phiên bản khác của app tạo ra.")
     if kind == JSON_FORMAT:
-        return Imported(_accounts(content.get("accounts")), {}, _anchors(content.get("anchors") or []))
+        accounts = _accounts(content.get("accounts"))
+        return Imported(accounts, {}, _anchors(content.get("anchors") or []),
+                        _journal(content.get("journal") or [], accounts))
     if password is None:
         raise NeedPassword
     return _read_backup(content, password)
@@ -130,7 +151,9 @@ def _read_backup(content, password):
     accounts = _accounts([{**r["data"], "id": r["id"]} for r in records if r["kind"] == "account"])
     settings = next((r["data"] for r in records if r["kind"] == "settings"), {})
     anchors = _anchors([{**r["data"], "id": r["id"]} for r in records if r["kind"] == "anchor"])
-    return Imported(accounts, {k: v for k, v in settings.items() if k in DEFAULT_SETTINGS}, anchors)
+    images = {r["id"]: base64.b64decode(r["data"]) for r in records if r["kind"] == "image"}
+    journal = _journal([{**r["data"], "id": r["id"]} for r in records if r["kind"] == "journal"], accounts, images)
+    return Imported(accounts, {k: v for k, v in settings.items() if k in DEFAULT_SETTINGS}, anchors, journal, images)
 
 
 def _accounts(items):
@@ -150,6 +173,27 @@ def _anchors(items):
     return anchors
 
 
+def _is_date(text):
+    try:
+        return date.fromisoformat(text).isoformat() == text
+    except (TypeError, ValueError):
+        return False
+
+
+def _journal(items, accounts, images=()):
+    """Mỗi mục phải thuộc về một tài khoản có trong file."""
+    known = {a.id for a in accounts if a.id}
+    entries = []
+    for number, item in enumerate(items if isinstance(items, list) else [None], 1):
+        if not isinstance(item, dict) or not isinstance(item.get("account"), str) or item["account"] not in known \
+                or not _is_date(item.get("date")) or not isinstance(item.get("text"), str):
+            raise BackupError(f"Mục nhật ký thứ {number} trong file không hợp lệ.")
+        entry_id, image = item.get("id"), item.get("image")
+        entries.append(Entry(entry_id if isinstance(entry_id, str) else "", item["account"], item["date"], item["text"],
+                             image if isinstance(image, str) and image in images else ""))
+    return entries
+
+
 def _account(item, number):
     if not isinstance(item, dict) or not isinstance(item.get("password"), str):
         raise BackupError(f"Tài khoản thứ {number} trong file thiếu mật khẩu.")
@@ -159,6 +203,8 @@ def _account(item, number):
         if value is not None and not isinstance(value, str):
             raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
         values[name] = value or ""
+    if values["founded_on"] and not _is_date(values["founded_on"]):
+        raise BackupError(f"Tài khoản thứ {number} có trường founded_on không hợp lệ.")
     for name, default in FLAG_FIELDS.items():
         value = item.get(name)
         if value not in (True, False, None):
@@ -189,7 +235,11 @@ def count_duplicates(vault, accounts):
 
 
 def apply_import(vault, imported, keep_duplicates):
-    """Ghi tất cả trong một transaction. Không bao giờ sửa tài khoản đang có. Trả về số đã thêm."""
+    """Ghi tất cả trong một transaction. Trả về số tài khoản đã thêm.
+
+    Không bao giờ sửa tài khoản đang có. Tài khoản trùng bị bỏ qua thì mục nhật ký nào chưa có
+    vẫn được thêm vào tài khoản sẵn có, để nhập lại bản sao lưu không làm mất kỷ niệm.
+    """
     current = vault.all_accounts()
     existing = {a.identity: a.id for a in reversed(current)}
     accounts = [a for a in imported.accounts if keep_duplicates or a.identity not in existing]
@@ -208,9 +258,39 @@ def apply_import(vault, imported, keep_duplicates):
         renamed.append(replace(account, id=_free_id(account.id, taken)))
         if account.id:
             ids[account.id] = renamed[-1].id
+    journal, images = _new_entries(vault, imported, ids)
     vault.add_many([a.with_links(ids.get) for a in renamed],
-                   None if current else imported.settings, anchors)  # cài đặt chỉ vào kho trống
+                   None if current else imported.settings,  # cài đặt chỉ vào kho trống
+                   anchors, journal, images)
     return len(accounts)
+
+
+def _new_entries(vault, imported, ids):
+    """Các mục nhật ký chưa có trong kho, đã đổi sang id của kho. Trả về (các mục, ảnh của chúng)."""
+    current = vault.journal()
+    taken = {e.id for e in current} | {e.image for e in current}
+    entries, images = [], {}
+    for entry in imported.journal:
+        entry = replace(entry, account_id=ids[entry.account_id])
+        photo = imported.images.get(entry.image)
+        if any(_same_entry(vault, old, entry, photo) for old in current):
+            continue
+        entry.id = _free_id(entry.id, taken)
+        if photo:
+            entry.image = _free_id(entry.image, taken)
+            images[entry.image] = photo
+        entries.append(entry)
+    return entries, images
+
+
+def _same_entry(vault, old, new, photo):
+    """File không có ảnh, như JSON, thì chỉ so ngày và chữ."""
+    if (old.account_id, old.date, old.text) != (new.account_id, new.date, new.text):
+        return False
+    try:
+        return not photo or bool(old.image) and vault.image(old.image) == photo
+    except VaultError:  # ảnh trong kho đã hỏng nên phải lấy ảnh trong file
+        return False
 
 
 def _free_id(wanted, taken):

@@ -45,8 +45,8 @@ class DataTab(QWidget):
         self.btn_delete_old = button("Xóa file kho cũ", lambda: self._guard(self.delete_old_file), "danger")
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
-        layout.addWidget(label("Bản sao lưu mã hóa gồm mọi tài khoản và cài đặt, có mật khẩu riêng. "
-                               "Nhập được cả bản sao lưu lẫn file JSON.", "muted", wrap=True))
+        layout.addWidget(label("Bản sao lưu mã hóa gồm mọi tài khoản, nhật ký, ảnh và cài đặt, có mật khẩu riêng. "
+                               "File JSON không mã hóa và không có ảnh. Nhập được cả hai loại.", "muted", wrap=True))
         layout.addWidget(flow(self.btn_backup, self.btn_import, self.btn_export))
         copy = self.vault.setting("upgrade_copy")
         self.copy_note = label(f"Bản sao của file kho trước khi đổi định dạng nằm ở {breakable(copy)}, mở bằng "
@@ -84,8 +84,12 @@ class DataTab(QWidget):
                                "Bản sao lưu mã hóa (*.pmbackup)")
         if not path:
             return
-        count = backup.write_backup(self.vault, path, dialog.form.password())
-        text = f"Đã sao lưu và kiểm tra lại {count} tài khoản, tính cả thùng rác."
+        saved = backup.write_backup(self.vault, path, dialog.form.password())
+        text = f"Đã sao lưu và kiểm tra lại {saved.accounts} tài khoản, tính cả thùng rác."
+        if saved.entries:
+            text += f"\nBản sao lưu cũng có {saved.entries} mục nhật ký và {saved.photos} ảnh."
+        if saved.broken_photos:
+            text += f"\n\nCó {saved.broken_photos} ảnh hỏng trong kho nên không nằm trong bản sao lưu này."
         try:
             self.vault.set_settings(last_backup_at=now())
         except VaultError as error:  # bản sao lưu đã có thật, chỉ thiếu ngày sao lưu trong kho
@@ -98,7 +102,8 @@ class DataTab(QWidget):
     def export_json(self):
         if not dialogs.ask(self, "Xuất file không mã hóa",
                            "File JSON sẽ chứa mọi mật khẩu ở dạng đọc được. Ai mở được file là thấy hết. "
-                           "Nếu chỉ muốn sao lưu thì hãy dùng Sao lưu mã hóa.\n\nFile không gồm thùng rác.",
+                           "Nếu chỉ muốn sao lưu thì hãy dùng Sao lưu mã hóa.\n\nFile có phần chữ của nhật ký "
+                           "nhưng không có ảnh, và không gồm thùng rác.",
                            "Vẫn xuất"):
             return
         if dialogs.confirm_master(self, self.vault) is None:
@@ -140,10 +145,12 @@ class DataTab(QWidget):
             if choice is None:
                 return
             keep = choice == 1
-        before = self.vault.settings()
+        before, entries = self.vault.settings(), len(self.vault.journal())
         count = backup.apply_import(self.vault, imported, keep)
+        entries = len(self.vault.journal()) - entries
         self.imported.emit(self.vault.settings() != before)
-        dialogs.info(self, "Đã nhập", f"Đã thêm {count} tài khoản, bỏ qua {len(imported.accounts) - count}.")
+        dialogs.info(self, "Đã nhập", f"Đã thêm {count} tài khoản, bỏ qua {len(imported.accounts) - count}."
+                     + (f"\nĐã thêm {entries} mục nhật ký." if entries else ""))
 
     # -------------------------------------------------------------- file kho cũ
 

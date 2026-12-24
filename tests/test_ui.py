@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QFontInfo, QRawFont
+from PySide6.QtGui import QFontInfo, QImage, QRawFont
 from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QApplication, QCheckBox, QDialog, QLabel,
                                QLineEdit, QTabBar, QWidget)
 
@@ -16,6 +16,7 @@ from app.ui import theme
 from app.ui.account_dialog import AccountDialog
 from app.ui.data_tab import BackupPasswordDialog
 from app.ui.generator_dialog import PasswordGeneratorDialog
+from app.ui.journal_tab import EntryDialog
 from app.ui.login import LoginView, WelcomeView
 from app.ui.migration_dialog import MigrationDialog
 from app.typist import Target
@@ -23,7 +24,7 @@ from app.ui.chooser import Chooser
 from app.ui.links_form import AnchorsDialog
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
-from app.vault import Account, Anchor
+from app.vault import Account, Anchor, Entry
 from app.windows import Window
 
 from tests.conftest import unlock
@@ -60,7 +61,15 @@ def all_dialogs(controller, tmp_path):
     return [AccountDialog(vault, None), AccountDialog(vault, None, vault.accounts()[0]),
             PasswordGeneratorDialog(None), RecycleBinDialog(vault), ChangePasswordDialog(vault),
             BackupPasswordDialog(), MigrationDialog(tmp_path / "cu.db", tmp_path / "moi.db"),
-            chooser(vault.accounts()), chooser([]), AnchorsDialog(vault)]
+            chooser(vault.accounts()), chooser([]), AnchorsDialog(vault), entry_dialog(vault)]
+
+
+def entry_dialog(vault):
+    dialog = EntryDialog(vault, Entry(account_id=vault.accounts()[0].id))
+    dialog.has_photo = True
+    dialog._show(QImage(1600, 1200, QImage.Format_RGB32))
+    dialog._update()
+    return dialog
 
 
 def chooser(found):

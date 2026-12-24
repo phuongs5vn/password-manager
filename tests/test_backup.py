@@ -32,7 +32,7 @@ def empty(tmp_path):
 @pytest.fixture
 def saved(vault, tmp_path):
     path = tmp_path / "luu.pmbackup"
-    assert backup.write_backup(vault, path, SECRET) == 3
+    assert backup.write_backup(vault, path, SECRET).accounts == 3
     return path
 
 

@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLineEdit, QPlainTextEdit
 from app import sequence
 from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
+from app.ui.journal_tab import JournalTab
 from app.ui.links_form import LinksForm
 from app.ui.secret_edit import SecretLineEdit
 from app.ui.widgets import Dialog, Dropdown, button, label, scroll, tab_widget
@@ -28,8 +29,9 @@ class AccountDialog(Dialog):
         self.tabs = tab_widget()
         self.links_form = LinksForm(vault, self.original)
         self.links_tab, self.fill_tab = scroll(self.links_form), self._autofill_tab()
+        self.journal_form = JournalTab(vault, self.original)
         for title, tab in (("Thông tin", self._info_tab()), ("Đường vào", self.links_tab),
-                           ("Tự điền", self.fill_tab)):
+                           ("Tự điền", self.fill_tab), ("Nhật ký", self.journal_form)):
             self.tabs.addTab(tab, title)
         self.btn_save = button("Lưu tài khoản", self.save_data, "primary")
         self.btn_save.setDefault(True)
@@ -142,7 +144,8 @@ class AccountDialog(Dialog):
                        is_favorite=self.fav_checkbox.isChecked(), fill_sequence=self._sequence(),
                        extra_urls=tuple(line.strip() for line in self.extra_urls_input.toPlainText().splitlines()
                                         if line.strip()),
-                       programs=self.programs, **self.links_form.values())
+                       programs=self.programs, founded_on=self.journal_form.founded_on(),
+                       **self.links_form.values())
 
     def _note(self):
         # Ô một dòng biến xuống dòng thành dấu cách; chưa sửa thì trả lại đúng ghi chú gốc

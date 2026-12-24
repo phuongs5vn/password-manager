@@ -79,6 +79,7 @@ class Account:
     second_factors: tuple = ()
     has_backup_codes: bool = False
     recovery: tuple = ()
+    founded_on: str = ""           # ngày lập tài khoản dạng ISO, trống là không nhớ
 
     def to_dict(self):
         data = asdict(self)
@@ -115,6 +116,24 @@ class Anchor:
     kind: str = "sim"  # sim hoặc device
 
 
+@dataclass
+class Entry:
+    """Một mục nhật ký của tài khoản. image là id của bản ghi ảnh, trống là không có ảnh."""
+
+    id: str = ""
+    account_id: str = ""
+    date: str = ""  # ngày dạng ISO
+    text: str = ""
+    image: str = ""
+
+    def to_dict(self):
+        return {"account": self.account_id, "date": self.date, "text": self.text, "image": self.image}
+
+    @classmethod
+    def from_dict(cls, entry_id, data):
+        return cls(entry_id, data["account"], data["date"], data["text"], data["image"])
+
+
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -144,6 +163,7 @@ class Vault:
         self._data_key = None
         self._accounts = {}
         self._anchors = {}
+        self._journal = {}
         self._settings = {}
         self._settings_id = None
         self._weekly = {}
@@ -224,7 +244,9 @@ class Vault:
 
     @staticmethod
     def _seal_record(data_key, vault_id, kind, record_id, data):
-        return crypto.seal(data_key, _to_bytes(data), f"pm2|{vault_id}|{kind}|{record_id}".encode())
+        """Ảnh là bytes, các loại khác là dict."""
+        return crypto.seal(data_key, data if isinstance(data, bytes) else _to_bytes(data),
+                           f"pm2|{vault_id}|{kind}|{record_id}".encode())
 
     def _read_meta(self, vault_id=None):
         """Có vault_id thì file phải đúng là kho đó."""
@@ -275,13 +297,13 @@ class Vault:
         self.open_with_key(self._unwrap(meta, password), meta["vault_id"])
 
     def open_with_key(self, data_key, vault_id):
-        """Giải mã mọi bản ghi vào bộ nhớ. Bản ghi hỏng thì đếm lại, không xóa, không chặn phần còn lại."""
+        """Giải mã mọi bản ghi vào bộ nhớ, trừ ảnh. Bản ghi hỏng thì đếm lại, không xóa, không chặn phần còn lại."""
         self.upgraded_copy = None
         if self._read_meta(vault_id)["version"] == OLD_VERSION:
             self._upgrade(vault_id)
         try:
             with closing(self._connect()) as conn:
-                rows = conn.execute("SELECT id, kind, blob FROM records").fetchall()
+                rows = conn.execute("SELECT id, kind, blob FROM records WHERE kind != 'image'").fetchall()
         except (sqlite3.Error, OSError) as error:
             raise VaultCorrupt("Không đọc được file kho. File có thể đã hỏng.") from error
         self._forget()
@@ -294,6 +316,8 @@ class Vault:
                     self._accounts[record_id] = Account.from_dict(record_id, data)
                 elif kind == "anchor":
                     self._anchors[record_id] = Anchor(record_id, data["name"], data["kind"])
+                elif kind == "journal":
+                    self._journal[record_id] = Entry.from_dict(record_id, data)
                 elif kind == "settings":
                     self._settings, self._settings_id = data, record_id
                 elif kind == "weekly":
@@ -418,10 +442,10 @@ class Vault:
         self._require_open()
         return replace(self._accounts[account_id])
 
-    def add_many(self, accounts, settings=None, anchors=()):
+    def add_many(self, accounts, settings=None, anchors=(), journal=(), images=None):
         """Thêm nguyên trạng, giữ mọi ngày tháng. id trống hoặc đã có thì cấp id mới.
 
-        settings là cài đặt cần ghi cùng lúc, dùng khi khôi phục bản sao lưu.
+        Phần còn lại dùng khi nhập file, được ghi cùng lúc và phải có id sẵn. images là {id: ảnh}.
         """
         self._require_open()
         added = {}
@@ -432,12 +456,15 @@ class Vault:
             added[account_id] = replace(account, id=account_id)
         records = [("account", rid, a.to_dict()) for rid, a in added.items()]
         records += [("anchor", a.id, {"name": a.name, "kind": a.kind}) for a in anchors]
+        records += [("journal", e.id, e.to_dict()) for e in journal]
+        records += [("image", image_id, photo) for image_id, photo in (images or {}).items()]
         merged, settings_id = self._merge_settings(settings or {})
         if settings:
             records.append(("settings", settings_id, merged))
         self._write(records)
         self._accounts.update(added)
         self._anchors.update((a.id, replace(a)) for a in anchors)
+        self._journal.update((e.id, replace(e)) for e in journal)
         if settings:
             self._settings, self._settings_id = merged, settings_id
 
@@ -458,16 +485,18 @@ class Vault:
         self.save(replace(self.get(account_id), is_deleted=deleted))
 
     def _delete(self, ids):
-        """Xóa hẳn tài khoản hoặc điểm tựa, và gỡ mọi liên kết trỏ đến chúng."""
+        """Xóa hẳn tài khoản hoặc điểm tựa cùng nhật ký và ảnh, và gỡ mọi liên kết trỏ đến chúng."""
         ids = set(ids)
+        entries = [e for e in self._journal.values() if e.account_id in ids]
+        gone = ids | {e.id for e in entries} | {e.image for e in entries if e.image}
         changed = [a.with_links(lambda way: None if way in ids else way) for a in self.linked_to(ids)]
         with self._transaction() as conn:
-            conn.executemany("DELETE FROM records WHERE id = ?", [(rid,) for rid in ids])
+            conn.executemany("DELETE FROM records WHERE id = ?", [(rid,) for rid in gone])
             self._put(conn, [("account", a.id, a.to_dict()) for a in changed])
         self._accounts.update((a.id, a) for a in changed)
-        for record_id in ids:
-            self._accounts.pop(record_id, None)
-            self._anchors.pop(record_id, None)
+        for record_id in gone:
+            for records in (self._accounts, self._anchors, self._journal):
+                records.pop(record_id, None)
 
     def linked_to(self, ids):
         """Các tài khoản có Đường vào trỏ đến một trong các id này, không kể chính chúng."""
@@ -498,6 +527,53 @@ class Vault:
 
     def delete_anchor(self, anchor_id):
         self._delete([anchor_id])
+
+    # -------------------------------------------------------------- nhật ký
+
+    def journal(self, account_id=None):
+        """Nhật ký của một tài khoản, hoặc của cả kho. Mới nhất đứng trước."""
+        self._require_open()
+        return sorted((replace(e) for e in self._journal.values() if account_id in (None, e.account_id)),
+                      key=lambda e: e.date, reverse=True)
+
+    def journal_size(self, ids):
+        """(số mục, số ảnh) của các tài khoản này."""
+        ids = set(ids)
+        entries = [e for e in self.journal() if e.account_id in ids]
+        return len(entries), sum(bool(e.image) for e in entries)
+
+    def save_entry(self, entry, photo=None):
+        """Thêm hoặc sửa một mục. photo là ảnh mới. Ảnh cũ không còn dùng thì bị xóa cùng lúc."""
+        self._require_open()
+        old = self._journal.get(entry.id)
+        entry = replace(entry, id=entry.id or str(uuid.uuid4()))
+        records = []
+        if photo:
+            entry.image = str(uuid.uuid4())
+            records.append(("image", entry.image, photo))
+        records.append(("journal", entry.id, entry.to_dict()))
+        with self._transaction() as conn:
+            if old and old.image != entry.image:
+                conn.execute("DELETE FROM records WHERE id = ?", (old.image,))
+            self._put(conn, records)
+        self._journal[entry.id] = entry
+        return replace(entry)
+
+    def delete_entry(self, entry_id):
+        self._require_open()
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM records WHERE id IN (?, ?)", (entry_id, self._journal[entry_id].image))
+        del self._journal[entry_id]
+
+    def image(self, image_id):
+        """Giải mã một ảnh từ file kho. Không giữ lại trong Vault."""
+        self._require_open()
+        try:
+            with closing(self._connect()) as conn:
+                row = conn.execute("SELECT blob FROM records WHERE id = ? AND kind = 'image'", (image_id,)).fetchone()
+            return crypto.open_sealed(self._data_key, row[0], f"pm2|{self._vault_id}|image|{image_id}".encode())
+        except (sqlite3.Error, OSError, crypto.InvalidTag, ValueError, TypeError) as error:
+            raise VaultError("Không đọc được ảnh này trong kho. Ảnh có thể đã hỏng.") from error
 
     # --------------------------------------------------------------- cài đặt
 
