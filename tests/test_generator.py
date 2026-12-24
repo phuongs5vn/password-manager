@@ -33,7 +33,7 @@ def test_does_not_depend_on_random_module():
 
 
 def test_dialog_has_a_password_from_the_start(qtbot):
-    dialog = PasswordGeneratorDialog()
+    dialog = PasswordGeneratorDialog(lambda text: None)
     qtbot.addWidget(dialog)
     assert len(dialog.result_display.text()) == 20
     for box in dialog.group_boxes.values():

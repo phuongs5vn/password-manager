@@ -7,8 +7,8 @@ Trình quản lý mật khẩu offline cho một người dùng trên Windows, v
 - Lưu tài khoản kèm địa chỉ web, ghi chú, danh mục, dấu yêu thích, và có thùng rác.
 - Sinh mật khẩu ngẫu nhiên từ 8 đến 128 ký tự.
 - Tự điền username và mật khẩu vào cửa sổ khác, bằng nút trong app hoặc phím tắt (mặc định Ctrl+Shift+A).
-- Chép mật khẩu và tự xóa khỏi clipboard sau 20 giây.
-- Tự khóa sau 3 phút không thao tác, mở lại nhanh bằng mã PIN.
+- Chép mật khẩu mà không để lại trong lịch sử clipboard của Windows (Win+V), và tự xóa sau 20 giây.
+- Khóa ngay bằng một nút, hoặc tự khóa sau 3 phút không thao tác. Mở lại nhanh bằng mã PIN.
 - Sao lưu mã hóa, xuất và nhập JSON.
 - Chuyển kho từ bản `v1.0` mà không sửa file cũ.
 
@@ -75,6 +75,7 @@ Phần mã hóa dùng thư viện [cryptography](https://cryptography.io). App c
 - App không chống được phần mềm độc hại đang chạy trên máy, ví dụ phần mềm ghi phím.
 - Khi tự điền, giữa lúc kiểm tra và lúc gõ một phím vẫn có khoảng hở rất ngắn.
 - App chạy quyền thường không gõ được vào cửa sổ chạy quyền quản trị.
+- Khi chép mật khẩu, app gắn dấu hiệu để Windows không lưu vào lịch sử và không đồng bộ lên đám mây. Phần mềm quản lý clipboard của hãng khác có thể không tôn trọng dấu hiệu này.
 - File JSON xuất ra không được mã hóa. Hãy xóa nó ngay khi dùng xong.
 - Xóa file không bảo đảm dữ liệu biến mất khỏi ổ SSD. Nếu file kho `v1.0` từng bị người khác chép, hãy đổi các mật khẩu quan trọng.
 

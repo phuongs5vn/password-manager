@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabe
 
 from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
+from app.ui.secret_edit import SecretLineEdit
 from app.ui.theme import button_style
 from app.vault import Account
 
@@ -18,12 +19,13 @@ def category_label(category):
 
 
 class AccountDialog(QDialog):
-    def __init__(self, vault, account=None, parent=None):
+    def __init__(self, vault, copy_secret, account=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Sửa tài khoản" if account else "Thêm tài khoản")
         self.setFixedWidth(380)
         self.setStyleSheet("background-color: #2d2d2d; color: white; QLineEdit {background: #1e1e1e; padding:5px;}")
         self.vault = vault
+        self.copy_secret = copy_secret
         self.original = account or Account(category="Social")
         layout = QVBoxLayout(self)
 
@@ -33,7 +35,7 @@ class AccountDialog(QDialog):
         self.url_input.setPlaceholderText("Ví dụ: https://facebook.com")
         self.username_input = QLineEdit(self.original.username)
         self.username_input.setPlaceholderText("Tên đăng nhập hoặc email")
-        self.password_input = QLineEdit(self.original.password)
+        self.password_input = SecretLineEdit(copy_secret, self.original.password)
         self.password_input.setEchoMode(QLineEdit.Password)
         self.btn_gen = QPushButton("Sinh")
         self.btn_gen.setStyleSheet(button_style("#444444"))
@@ -67,7 +69,7 @@ class AccountDialog(QDialog):
         layout.addWidget(self.btn_save)
 
     def open_generator(self):
-        dialog = PasswordGeneratorDialog(self)
+        dialog = PasswordGeneratorDialog(self.copy_secret, self)
         if dialogs.run(dialog):
             self.password_input.setText(dialog.result_display.text())
             self.password_input.setEchoMode(QLineEdit.Normal)

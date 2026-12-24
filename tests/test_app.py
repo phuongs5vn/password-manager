@@ -2,15 +2,16 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit
 
 from app import legacy
 from app.ui import dashboard as dashboard_module
 from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog
 from app.ui.data_tab import BackupPasswordDialog
+from app.ui.generator_dialog import PasswordGeneratorDialog
 from app.ui.login import LoginView, WelcomeView
 from app.ui.migration_dialog import MigrationDialog
 from app.ui.password_form import ChangePasswordDialog
@@ -119,6 +120,27 @@ def test_hotkey_types_once_after_three_locks(controller, dash, desktop, qtbot):
     assert "".join(desktop.keys) == SAMPLE.username + "<tab>" + SAMPLE.password
 
 
+def test_lock_now_button(controller, dash, desktop, qtbot):
+    controller.session.set_pin(PASSWORD, "482915")
+    dash.toggle_autofill()
+    qtbot.mouseClick(dash.btn_lock, Qt.LeftButton)
+    assert not controller.session.is_open and controller.dashboard is None
+    assert controller.login.isVisible()
+    assert controller.hotkey._api.active == [] and dash.table.rowCount() == 0
+    qtbot.wait(60)
+    assert desktop.keys == []  # đang đếm giờ tự điền thì cũng hủy
+    controller.login.password_input.setText("482915")  # PIN mở lại được như khi tự khóa
+    controller.login.process_auth()
+    assert titles(controller.dashboard) == ["Facebook"]
+
+
+def test_lock_now_works_with_auto_lock_off(controller, dash, qtbot):
+    dash.vault.set_settings(auto_lock=False)
+    controller.session.apply_auto_lock()
+    qtbot.mouseClick(dash.btn_lock, Qt.LeftButton)
+    assert not controller.session.is_open and controller.login.isVisible()
+
+
 def test_locking_cancels_countdown_and_says_so(controller, dash, desktop, qtbot):
     dash.toggle_autofill()
     controller.session.lock()
@@ -144,7 +166,7 @@ def test_locking_closes_nested_dialogs_and_wipes_the_table(controller, dash, mon
         seen.extend(w for w in QApplication.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
         controller.session.lock()
 
-    QTimer.singleShot(50, lambda: AccountDialog(dash.vault, SAMPLE, dash).exec())
+    QTimer.singleShot(50, lambda: AccountDialog(dash.vault, None, SAMPLE, dash).exec())
     QTimer.singleShot(150, lock_now)
     dash.edit_account()  # chỉ trả về khi mọi hộp thoại đã đóng
     assert len(seen) == 2
@@ -222,8 +244,40 @@ def test_changing_hotkey(controller, dash, monkeypatch, messages):
 def test_copy_password(dash, clip):
     dash.copy_password()
     assert clip.text == SAMPLE.password
+    assert clip.history == []  # mật khẩu không vào Win+V
     dash.copy_username()
-    assert clip.text == SAMPLE.username
+    assert clip.text == SAMPLE.username and clip.history == [SAMPLE.username]
+
+
+def test_copying_by_hand_from_password_fields_also_stays_private(controller, dash, clip, qtbot, monkeypatch):
+    """Ctrl+C, Ctrl+X trong ô hiện mật khẩu không được đi qua clipboard thường của Qt."""
+    monkeypatch.setattr(QLineEdit, "copy", lambda self: pytest.fail("đi qua clipboard thường"))
+    before = QApplication.clipboard().text()
+    dialog = PasswordGeneratorDialog(controller.clipboard.copy_secret)
+    qtbot.addWidget(dialog)
+    password = dialog.result_display.text()
+    dialog.result_display.selectAll()
+    qtbot.keyClick(dialog.result_display, Qt.Key_C, Qt.ControlModifier)
+    assert clip.text == password
+    qtbot.keyClick(dialog.result_display, Qt.Key_X, Qt.ControlModifier)
+    assert dialog.result_display.text() == password  # ô chỉ đọc thì không cắt mất chữ
+
+    account = AccountDialog(dash.vault, controller.clipboard.copy_secret, SAMPLE)
+    qtbot.addWidget(account)
+    field = account.password_input
+    clip.text = ""
+    field.selectAll()
+    qtbot.keyClick(field, Qt.Key_C, Qt.ControlModifier)
+    assert clip.text == ""  # đang che thì không chép được
+    field.setEchoMode(QLineEdit.Normal)
+    field.selectAll()
+    qtbot.keyClick(field, Qt.Key_X, Qt.ControlModifier)
+    assert clip.text == SAMPLE.password and field.text() == ""
+    qtbot.keyClicks(field, "gõ được bình thường".encode("ascii", "ignore").decode())
+    assert field.text()
+    assert clip.history == [] and QApplication.clipboard().text() == before
+    controller.clipboard.clear_now()
+    assert clip.text == ""  # và cũng tự xóa như nút Chép mật khẩu
 
 
 def test_open_website_adds_scheme(dash, monkeypatch):

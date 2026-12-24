@@ -1,7 +1,8 @@
-from PySide6.QtWidgets import (QCheckBox, QDialog, QLabel, QLineEdit, QPushButton, QSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QLabel, QPushButton, QSpinBox,
                                QVBoxLayout)
 
 from app import generator
+from app.ui.secret_edit import SecretLineEdit
 from app.ui.theme import button_style
 
 GROUP_LABELS = {"lower": "Chữ thường (a-z)", "upper": "Chữ hoa (A-Z)",
@@ -9,7 +10,7 @@ GROUP_LABELS = {"lower": "Chữ thường (a-z)", "upper": "Chữ hoa (A-Z)",
 
 
 class PasswordGeneratorDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, copy_secret, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Sinh mật khẩu")
         self.setMinimumWidth(360)
@@ -27,7 +28,7 @@ class PasswordGeneratorDialog(QDialog):
             self.group_boxes[name] = box
         self.length_input.valueChanged.connect(self.generate)
 
-        self.result_display = QLineEdit()
+        self.result_display = SecretLineEdit(copy_secret)
         self.result_display.setReadOnly(True)
 
         self.btn_generate = QPushButton("Sinh mật khẩu khác")

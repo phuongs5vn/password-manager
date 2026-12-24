@@ -36,8 +36,11 @@ class DashboardView(QWidget):
         self.btn_add = QPushButton("+ Thêm tài khoản")
         self.btn_add.setStyleSheet(button_style("#198754"))
         self.btn_add.clicked.connect(self.add_account)
+        self.btn_lock = QPushButton("🔒 Khóa ngay")
+        self.btn_lock.setStyleSheet(button_style("#444444"))
+        self.btn_lock.clicked.connect(self.session.lock)
         top_layout = QHBoxLayout()
-        for widget in (self.search_bar, self.btn_settings, self.btn_bin, self.btn_add):
+        for widget in (self.search_bar, self.btn_settings, self.btn_bin, self.btn_add, self.btn_lock):
             top_layout.addWidget(widget)
 
         self.table = QTableWidget()
@@ -153,12 +156,13 @@ class DashboardView(QWidget):
         webbrowser.open(url)
 
     def add_account(self):
-        if dialogs.run(AccountDialog(self.vault, parent=self)):
+        if dialogs.run(AccountDialog(self.vault, self.clipboard.copy_secret, parent=self)):
             self.load_data()
 
     def edit_account(self):
         account_id = self.selected_id()
-        if account_id and dialogs.run(AccountDialog(self.vault, self.vault.get(account_id), self)):
+        if account_id and dialogs.run(AccountDialog(self.vault, self.clipboard.copy_secret,
+                                                    self.vault.get(account_id), self)):
             self.load_data()
 
     def delete_account(self):

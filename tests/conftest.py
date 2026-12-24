@@ -30,6 +30,7 @@ def isolated(tmp_path, monkeypatch):
         monkeypatch.setattr(keyboard, name, blocked)
     for name in ("copy", "paste"):
         monkeypatch.setattr(pyperclip, name, blocked)
+    monkeypatch.setattr(autofill, "copy_private", blocked)
     monkeypatch.setattr(autofill.WindowsHotkeys, "register", blocked)
     # Mức thấp nhất app chấp nhận, để test chạy nhanh
     monkeypatch.setattr(crypto, "KDF", {"memory_kib": 19 * 1024, "iterations": 1, "lanes": 1})
@@ -87,9 +88,17 @@ class FakeDesktop:
 
 
 class FakeClipboard:
-    text = ""
+    """history là những gì Win+V sẽ giữ lại."""
+
+    def __init__(self):
+        self.text = ""
+        self.history = []
 
     def copy(self, text):
+        self.text = text
+        self.history.append(text)
+
+    def private(self, text):
         self.text = text
 
     def paste(self):
@@ -128,7 +137,7 @@ def controller(qtbot, qapp, desktop, clip, messages):
         session,
         Autofill(lambda: session.is_open, second_ms=5, **desktop.options()),
         GlobalHotkey(FakeHotkeys()),
-        SecretClipboard(clip.copy, clip.paste),
+        SecretClipboard(clip.copy, clip.paste, clip.private),
     )
     app.start()
     yield app

@@ -325,15 +325,81 @@ class GlobalHotkey(QObject):
 
 # ------------------------------------------------------------------ Clipboard
 
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int,
+    ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.OpenClipboard.argtypes = [wintypes.HWND]
+user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterClipboardFormatW.restype = wintypes.UINT
+user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+user32.SetClipboardData.restype = wintypes.HANDLE
+
+HWND_MESSAGE = wintypes.HWND(-3)
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x2
+# Ba dấu hiệu Windows dùng để không đưa nội dung vào lịch sử (Win+V) và không đồng bộ lên đám mây.
+# Dấu đầu chỉ cần có mặt. Hai dấu sau là số 0 kiểu DWORD, nghĩa là "không".
+PRIVATE_FORMATS = ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+                   "CanUploadToCloudClipboard")
+
+
+def _put_on_clipboard(clipboard_format, data):
+    handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data)) if clipboard_format else None
+    if not handle:
+        raise OSError("Không chuẩn bị được dữ liệu cho clipboard.")
+    ctypes.memmove(kernel32.GlobalLock(handle), data, len(data))
+    kernel32.GlobalUnlock(handle)
+    if not user32.SetClipboardData(clipboard_format, handle):  # thành công thì Windows giữ handle
+        kernel32.GlobalFree(handle)
+        raise OSError("Không ghi được vào clipboard.")
+
+
+def copy_private(text):
+    """Chép chữ mà không để lại trong lịch sử clipboard. Không gắn được dấu hiệu thì không chép."""
+    # Clipboard cần một cửa sổ làm chủ thì mới cho ghi
+    window = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, HWND_MESSAGE, None, None, None)
+    if not window:
+        raise OSError("Không mở được clipboard.")
+    try:
+        for _ in range(10):
+            if user32.OpenClipboard(window):
+                break
+            time.sleep(0.02)
+        else:
+            raise OSError("App khác đang giữ clipboard.")
+        try:
+            user32.EmptyClipboard()
+            for name in PRIVATE_FORMATS:
+                _put_on_clipboard(user32.RegisterClipboardFormatW(name), bytes(4))
+            _put_on_clipboard(CF_UNICODETEXT, text.encode("utf-16-le", "surrogatepass") + b"\0\0")
+        except OSError:
+            user32.EmptyClipboard()
+            raise
+        finally:
+            user32.CloseClipboard()
+    finally:
+        user32.DestroyWindow(window)
+
+
 class SecretClipboard(QObject):
     """Chép mật khẩu rồi tự xóa, nhưng chỉ khi clipboard vẫn là mật khẩu đó."""
 
     TIMEOUT_MS = 20_000
     RETRY_MS = 500
 
-    def __init__(self, copy=None, paste=None, parent=None):
+    def __init__(self, copy=None, paste=None, private=None, parent=None):
         super().__init__(parent)
         self._copy = copy or pyperclip.copy
+        self._copy_private = private or copy_private
         self._paste = paste or pyperclip.paste
         self._salt = secrets.token_bytes(16)
         self._digest = None  # chỉ nhớ mã băm, để khi khóa app không còn giữ mật khẩu
@@ -348,7 +414,7 @@ class SecretClipboard(QObject):
         self._copy(text)
 
     def copy_secret(self, text):
-        self._copy(text)
+        self._copy_private(text)
         self._digest = self._hash(text)
         self._timer.start(self.TIMEOUT_MS)
 
