@@ -8,7 +8,7 @@ import os
 import sqlite3
 import unicodedata
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,6 +46,12 @@ class WrongPassword(VaultError):
 
 class VaultCorrupt(VaultError):
     pass
+
+
+class VaultReplaced(VaultError):
+    def __init__(self):
+        super().__init__("File kho đã bị thay bằng một kho khác nên app chưa lưu gì vào đó. "
+                         "Hãy đưa đúng file kho trở lại rồi thử lại.")
 
 
 @dataclass
@@ -143,6 +149,8 @@ class Vault:
             if path.exists():
                 raise VaultError("Đã có kho ở nơi lưu này, app không ghi đè.")
             os.replace(temp, path)
+        except sqlite3.Error as error:
+            raise VaultError("Không ghi được file kho mới. Ổ đĩa có thể đã đầy.") from error
         finally:
             cls._remove_temp(temp)
         vault.path = path
@@ -183,7 +191,8 @@ class Vault:
     def _seal_record(data_key, vault_id, kind, record_id, data):
         return crypto.seal(data_key, _to_bytes(data), f"pm2|{vault_id}|{kind}|{record_id}".encode())
 
-    def _read_meta(self):
+    def _read_meta(self, vault_id=None):
+        """Có vault_id thì file phải đúng là kho đó."""
         try:
             with closing(self._connect()) as conn:
                 meta = {key: bytes(value) if isinstance(value, bytes) else str(value).encode()
@@ -191,13 +200,24 @@ class Vault:
             version = meta["format_version"]
             if version != str(FORMAT_VERSION).encode():
                 raise VaultCorrupt("Kho này do một phiên bản khác của app tạo ra.")
-            return {"vault_id": meta["vault_id"].decode(), "salt": meta["salt"],
+            if len(meta["salt"]) != crypto.SALT_BYTES:
+                raise ValueError("Salt sai độ dài.")
+            meta = {"vault_id": meta["vault_id"].decode(), "salt": meta["salt"],
                     "wrapped_key": meta["wrapped_key"],
                     "kdf": crypto.check_kdf(json.loads(meta["kdf"]))}
-        except (sqlite3.Error, KeyError, ValueError) as error:
+        except (sqlite3.Error, OSError, KeyError, ValueError) as error:
             raise VaultCorrupt("Không đọc được file kho. File có thể đã hỏng.") from error
 
+        if vault_id not in (None, meta["vault_id"]):
+            raise VaultReplaced
+        return meta
+
     # ------------------------------------------------------------ mở và khóa
+
+    @property
+    def vault_id(self):
+        """Mã của kho mở gần nhất, để nhận ra file bị thay bằng kho khác."""
+        return self._vault_id
 
     @property
     def is_open(self):
@@ -207,8 +227,8 @@ class Vault:
         if not self.is_open:
             raise VaultLocked
 
-    def _data_key_from(self, password):
-        meta = self._read_meta()
+    @staticmethod
+    def _unwrap(meta, password):
         key = crypto.derive_key(password, meta["salt"], meta["kdf"])
         try:
             return crypto.open_sealed(key, meta["wrapped_key"], f"pm2|{meta['vault_id']}|key".encode())
@@ -216,15 +236,16 @@ class Vault:
             raise WrongPassword from None
 
     def unlock(self, password):
-        self.open_with_key(self._data_key_from(password))
+        meta = self._read_meta()
+        self.open_with_key(self._unwrap(meta, password), meta["vault_id"])
 
-    def open_with_key(self, data_key):
+    def open_with_key(self, data_key, vault_id):
         """Giải mã mọi bản ghi vào bộ nhớ. Bản ghi hỏng thì đếm lại, không xóa, không chặn phần còn lại."""
-        vault_id = self._read_meta()["vault_id"]
+        self._read_meta(vault_id)
         try:
             with closing(self._connect()) as conn:
                 rows = conn.execute("SELECT id, kind, blob FROM records").fetchall()
-        except sqlite3.Error as error:
+        except (sqlite3.Error, OSError) as error:
             raise VaultCorrupt("Không đọc được file kho. File có thể đã hỏng.") from error
         self._forget()
         self._vault_id, self.damaged = vault_id, 0
@@ -252,7 +273,7 @@ class Vault:
         """Hỏi lại mật khẩu chính trước một việc nhạy cảm."""
         self._require_open()
         try:
-            return self._data_key_from(password) == self._data_key
+            return self._unwrap(self._read_meta(self._vault_id), password) == self._data_key
         except WrongPassword:
             return False
 
@@ -264,19 +285,37 @@ class Vault:
         if not self.verify_password(current):
             raise WrongPassword
         meta = self._wrap(new, self._data_key, self._vault_id)
-        with closing(self._connect()) as conn, conn:
+        with self._transaction() as conn:
             conn.executemany("UPDATE meta SET value = ? WHERE key = ?",
                              [(value, key) for key, value in meta.items()])
 
-    # ------------------------------------------------------------- tài khoản
+    # ------------------------------------------------------------------- ghi
 
-    def _write(self, kind, items):
-        """Ghi nhiều bản ghi trong một transaction: được hết hoặc không có gì."""
+    @contextmanager
+    def _transaction(self):
+        """Ghi được hết hoặc không có gì, và chỉ ghi vào đúng kho đang mở."""
         self._require_open()
-        rows = [(rid, kind, self._seal_record(self._data_key, self._vault_id, kind, rid, data))
-                for rid, data in items]
-        with closing(self._connect()) as conn, conn:
-            conn.executemany("INSERT OR REPLACE INTO records (id, kind, blob) VALUES (?, ?, ?)", rows)
+        try:
+            with closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")  # giữ quyền ghi rồi mới so mã kho
+                row = conn.execute("SELECT value FROM meta WHERE key = 'vault_id'").fetchone()
+                if row is None or row[0] != self._vault_id.encode():
+                    raise VaultReplaced
+                yield conn
+        except (sqlite3.Error, OSError) as error:
+            raise VaultError("Chưa lưu được vào file kho, dữ liệu trong file vẫn như trước. "
+                             "Ổ đĩa có thể đã đầy, file kho chỉ cho đọc hoặc đang bị app khác giữ.") from error
+
+    def _write(self, records, prefs=None):
+        """records gồm (loại, id, dữ liệu). Mọi thứ nằm trong một transaction."""
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO records (id, kind, blob) VALUES (?, ?, ?)",
+                [(rid, kind, self._seal_record(self._data_key, self._vault_id, kind, rid, data))
+                 for kind, rid, data in records])
+            conn.executemany("INSERT OR REPLACE INTO prefs VALUES (?, ?)", (prefs or {}).items())
+
+    # ------------------------------------------------------------- tài khoản
 
     def accounts(self, deleted=False):
         """Tài khoản trong kho, hoặc trong thùng rác. Yêu thích đứng trước, rồi theo tên."""
@@ -291,8 +330,11 @@ class Vault:
         self._require_open()
         return replace(self._accounts[account_id])
 
-    def add_many(self, accounts):
-        """Thêm nguyên trạng, giữ mọi ngày tháng. id trống hoặc đã có thì cấp id mới."""
+    def add_many(self, accounts, settings=None):
+        """Thêm nguyên trạng, giữ mọi ngày tháng. id trống hoặc đã có thì cấp id mới.
+
+        settings là cài đặt cần ghi cùng lúc, dùng khi khôi phục bản sao lưu.
+        """
         self._require_open()
         added = {}
         for account in accounts:
@@ -300,8 +342,14 @@ class Vault:
             if not account_id or account_id in self._accounts or account_id in added:
                 account_id = str(uuid.uuid4())
             added[account_id] = replace(account, id=account_id)
-        self._write("account", [(rid, a.to_dict()) for rid, a in added.items()])
+        records = [("account", rid, a.to_dict()) for rid, a in added.items()]
+        merged, settings_id = self._merge_settings(settings or {})
+        if settings:
+            records.append(("settings", settings_id, merged))
+        self._write(records)
         self._accounts.update(added)
+        if settings:
+            self._settings, self._settings_id = merged, settings_id
 
     def save(self, account):
         """Thêm hoặc sửa một tài khoản, tự ghi ngày tạo và ngày đổi mật khẩu."""
@@ -312,7 +360,7 @@ class Vault:
             account.created_at = account.password_changed_at = now()
         elif old.password != account.password:
             account.password_changed_at = now()
-        self._write("account", [(account.id, account.to_dict())])
+        self._write([("account", account.id, account.to_dict())])
         self._accounts[account.id] = account
         return replace(account)
 
@@ -320,8 +368,7 @@ class Vault:
         self.save(replace(self.get(account_id), is_deleted=deleted))
 
     def _delete(self, ids):
-        self._require_open()
-        with closing(self._connect()) as conn, conn:
+        with self._transaction() as conn:
             conn.executemany("DELETE FROM records WHERE id = ?", [(rid,) for rid in ids])
         for account_id in ids:
             del self._accounts[account_id]
@@ -342,12 +389,15 @@ class Vault:
         self._require_open()
         return dict(self._settings)
 
-    def set_settings(self, **values):
-        """Giá trị None nghĩa là xóa mục đó."""
-        self._require_open()
+    def _merge_settings(self, values):
         merged = {k: v for k, v in {**self._settings, **values}.items() if v is not None}
-        settings_id = self._settings_id or str(uuid.uuid4())
-        self._write("settings", [(settings_id, merged)])
+        return merged, self._settings_id or str(uuid.uuid4())
+
+    def set_settings(self, prefs=None, /, **values):
+        """Giá trị None nghĩa là xóa mục đó. prefs được ghi cùng lúc, xem get_pref."""
+        self._require_open()
+        merged, settings_id = self._merge_settings(values)
+        self._write([("settings", settings_id, merged)], prefs)
         self._settings, self._settings_id = merged, settings_id
 
     def get_pref(self, key, default=None):
@@ -356,9 +406,5 @@ class Vault:
             with closing(self._connect()) as conn:
                 row = conn.execute("SELECT value FROM prefs WHERE key = ?", (key,)).fetchone()
             return row[0] if row else default
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             return default
-
-    def set_pref(self, key, value):
-        with closing(self._connect()) as conn, conn:
-            conn.execute("INSERT OR REPLACE INTO prefs VALUES (?, ?)", (key, value))

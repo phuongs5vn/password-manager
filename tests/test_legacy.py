@@ -3,6 +3,7 @@
 Fixture `old` tự kiểm tra ở cuối mỗi test rằng file cũ không đổi một byte nào.
 """
 import os
+import shutil
 import sqlite3
 import unicodedata
 from contextlib import closing
@@ -11,9 +12,12 @@ from dataclasses import replace
 import bcrypt
 import pytest
 from cryptography.fernet import Fernet
+from PySide6.QtWidgets import QFileDialog
 
 from app import legacy
 from app.legacy import LegacyError, LegacyWrongPassword
+from app.ui.login import WelcomeView
+from app.ui.migration_dialog import MigrationDialog
 from app.vault import Account, Vault, VaultError
 
 from tests.conftest import PASSWORD
@@ -280,3 +284,59 @@ def test_old_file_with_newer_data_is_never_deleted(moved):
     with pytest.raises(LegacyError, match="thay đổi"):
         legacy.delete_old_file(vault)
     assert old.path.exists()
+
+
+# ------------------------------------------------- lần ghi trước của app cũ chưa xong
+
+@pytest.fixture
+def unfinished(tmp_path):
+    """Kho giả bị ngắt giữa lúc ghi: chép cả file kho lẫn file -journal khi transaction còn dở."""
+    old = OldVault(tmp_path / "goc" / "vault.db")
+    old.build()
+    folder = tmp_path / "app"  # chỗ app tự tìm kho cũ khi chạy test
+    folder.mkdir()
+    with closing(sqlite3.connect(old.path)) as conn:
+        conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("UPDATE accounts SET note = 'đang ghi dở'")
+        for name in ("vault.db", "vault.db-journal"):
+            shutil.copyfile(old.path.with_name(name), folder / name)
+        conn.rollback()
+    path = folder / "vault.db"
+    before = {p.name: legacy.fingerprint(p) for p in folder.iterdir()}
+    assert len(before) == 2
+    yield path
+    assert {p.name: legacy.fingerprint(p) for p in folder.iterdir()} == before, "File cũ đã bị sửa"
+
+
+def test_unfinished_old_vault_is_still_recognised(unfinished, target):
+    assert legacy.is_legacy(unfinished)
+    assert legacy.find() == unfinished
+    with pytest.raises(LegacyError, match="-journal"):
+        legacy.migrate(unfinished, OLD_PASSWORD, PASSWORD, target)
+    assert not target.exists()
+
+
+def test_unfinished_old_vault_is_explained_on_screen(unfinished, controller, messages, qtbot, monkeypatch):
+    welcome = WelcomeView(controller.session)
+    qtbot.addWidget(welcome)
+    assert welcome.legacy_path == unfinished
+    monkeypatch.setattr(MigrationDialog, "exec", lambda dialog: pytest.fail("đừng bắt gõ mật khẩu rồi mới báo"))
+    welcome.btn_migrate.click()
+    assert "-journal" in messages[-1][1] and "mở app cũ" in messages[-1][1]
+    messages.clear()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(unfinished), ""))
+    welcome.btn_choose.click()
+    assert "-journal" in messages[-1][1] and "Không đúng loại file" not in [title for title, _ in messages]
+
+
+def test_other_file_with_a_journal_is_still_refused(tmp_path):
+    path = tmp_path / "la.db"
+    path.write_bytes(b"khong phai sqlite" * 100)
+    path.with_name("la.db-journal").write_bytes(b"x" * 600)
+    assert not legacy.is_legacy(path)
+
+
+def test_new_vault_with_a_journal_is_not_an_old_vault(target):
+    Vault.create(target, PASSWORD)
+    target.with_name("vault.db-journal").write_bytes(b"x" * 600)
+    assert not legacy.is_legacy(target)

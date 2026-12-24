@@ -35,8 +35,8 @@ class LegacyData:
     prefs: dict = field(default_factory=dict)
 
 
-def _connect(path):
-    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+def _connect(path, options=""):
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro" + options, uri=True, timeout=1)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -45,13 +45,37 @@ def _tables(conn):
     return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
+def _has_journal(path):
+    return Path(str(path) + "-journal").exists()
+
+
+def _unreadable(path):
+    hint = ""
+    if _has_journal(path):
+        hint = " Cạnh nó có file -journal, nghĩa là lần ghi trước chưa xong. Hãy mở app cũ một lần rồi đóng lại."
+    return LegacyError("Không đọc được file kho cũ." + hint)
+
+
 def is_legacy(path):
+    """Có phải kho của bản cũ không, kể cả khi lần ghi trước chưa xong nên chưa đọc được."""
+    # SQLite không chịu đọc file còn ghi dở. immutable bỏ qua -journal, chỉ dùng để xem tên bảng.
+    for options in ("", "&immutable=1") if _has_journal(path) else ("",):
+        try:
+            with closing(_connect(path, options)) as conn:
+                tables = _tables(conn)
+            return "accounts" in tables and "meta" not in tables
+        except (sqlite3.Error, OSError):
+            pass
+    return False
+
+
+def check_readable(path):
+    """Báo LegacyError kèm gợi ý nếu chưa đọc được, để người dùng khỏi gõ mật khẩu vô ích."""
     try:
         with closing(_connect(path)) as conn:
-            tables = _tables(conn)
-        return "accounts" in tables and "meta" not in tables
-    except (sqlite3.Error, OSError):
-        return False
+            _tables(conn)
+    except (sqlite3.Error, OSError) as error:
+        raise _unreadable(path) from error
 
 
 def find():
@@ -150,10 +174,7 @@ def read(path, secret):
                 raise LegacyWrongPassword
             accounts = _read_accounts(conn, config.get("fernet_key"))
     except sqlite3.Error as error:
-        hint = ""
-        if Path(str(path) + "-journal").exists():
-            hint = " Cạnh nó có file -journal, nghĩa là lần ghi trước chưa xong. Hãy mở app cũ một lần rồi đóng lại."
-        raise LegacyError("Không đọc được file kho cũ." + hint) from error
+        raise _unreadable(path) from error
     return LegacyData(accounts, *_read_settings(config))
 
 
@@ -192,4 +213,7 @@ def delete_old_file(vault):
         raise LegacyError("File cũ đã thay đổi sau khi chuyển, có thể có dữ liệu mới trong đó. "
                           "App không xóa file này.")
     path.unlink()
-    vault.set_settings(legacy_file=None)
+    try:
+        vault.set_settings(legacy_file=None)
+    except VaultError:
+        pass  # file đã xóa thật rồi, đừng báo ngược lại; old_file() tự thấy nó không còn

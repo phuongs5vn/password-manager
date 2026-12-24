@@ -19,33 +19,9 @@ from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.settings_dialog import SettingsDialog
 from app.vault import Account
 
-from tests.conftest import PASSWORD
+from tests.conftest import PASSWORD, SAMPLE, unlock
 
-SAMPLE = Account(title="Facebook", username="an@example.com", password="Giả-1!", url="https://facebook.com",
-                 note="ghi chú có dấu", category="Bank", is_favorite=True)
 REAL_ASK = dialogs.ask
-
-
-def unlock(controller):
-    login = controller.login
-    if isinstance(login, WelcomeView):
-        login.form.first.setText(PASSWORD)
-        login.form.second.setText(PASSWORD)
-        login.form.understood.setChecked(True)
-        login.create()
-    else:
-        login.password_input.setText(PASSWORD)
-        login.process_auth()
-    return controller.dashboard
-
-
-@pytest.fixture
-def dash(controller):
-    dashboard = unlock(controller)
-    dashboard.vault.save(SAMPLE)
-    dashboard.load_data()
-    dashboard.table.setCurrentCell(0, 1)
-    return dashboard
 
 
 def titles(dashboard):
@@ -278,6 +254,30 @@ def test_copying_by_hand_from_password_fields_also_stays_private(controller, das
     assert clip.history == [] and QApplication.clipboard().text() == before
     controller.clipboard.clear_now()
     assert clip.text == ""  # và cũng tự xóa như nút Chép mật khẩu
+
+
+def test_locking_clears_our_password_from_the_clipboard_at_once(controller, dash, clip):
+    dash.copy_password()
+    controller.session.lock()
+    assert clip.text == ""
+
+
+def test_locking_keeps_what_the_user_copied_later(controller, dash, clip):
+    dash.copy_password()
+    clip.text = "thứ người dùng vừa chép"
+    controller.session.lock()
+    assert clip.text == "thứ người dùng vừa chép"
+
+
+def test_locking_with_a_busy_clipboard_retries(controller, dash, clip, monkeypatch, qtbot):
+    dash.copy_password()
+    failures = [OSError(), OSError()]
+    paste = controller.clipboard._paste
+    controller.clipboard.RETRY_MS = 5
+    controller.clipboard._paste = lambda: paste() if not failures else (_ for _ in ()).throw(failures.pop())
+    controller.session.lock()  # clipboard bận không được cản việc khóa
+    assert not controller.session.is_open
+    qtbot.waitUntil(lambda: clip.text == "")
 
 
 def test_open_website_adds_scheme(dash, monkeypatch):

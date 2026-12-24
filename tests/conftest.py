@@ -11,9 +11,13 @@ from app.autofill import Autofill, GlobalHotkey, SecretClipboard, Window
 from app.session import Session
 from app.ui import dialogs
 from app.ui.controller import AppController
+from app.ui.login import WelcomeView
+from app.vault import Account
 
 PASSWORD = "cum tu gia de thu nghiem"
 REAL_KDF = dict(crypto.KDF)
+SAMPLE = Account(title="Facebook", username="an@example.com", password="Giả-1!", url="https://facebook.com",
+                 note="ghi chú có dấu", category="Bank", is_favorite=True)
 
 
 @pytest.fixture(autouse=True)
@@ -147,3 +151,25 @@ def controller(qtbot, qapp, desktop, clip, messages):
     for window in (app.login, app.dashboard):
         if window is not None:
             window.close()
+
+
+def unlock(controller):
+    login = controller.login
+    if isinstance(login, WelcomeView):
+        login.form.first.setText(PASSWORD)
+        login.form.second.setText(PASSWORD)
+        login.form.understood.setChecked(True)
+        login.create()
+    else:
+        login.password_input.setText(PASSWORD)
+        login.process_auth()
+    return controller.dashboard
+
+
+@pytest.fixture
+def dash(controller):
+    dashboard = unlock(controller)
+    dashboard.vault.save(SAMPLE)
+    dashboard.load_data()
+    dashboard.table.setCurrentCell(0, 1)
+    return dashboard

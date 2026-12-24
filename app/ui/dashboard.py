@@ -167,9 +167,10 @@ class DashboardView(QWidget):
 
     def delete_account(self):
         account_id = self._selected_or_warn()
-        if account_id and dialogs.ask(self, "Xóa tài khoản", "Chuyển tài khoản này vào thùng rác?",
-                                      "Chuyển vào thùng rác") and self.session.is_open:
-            self.vault.set_deleted(account_id, True)
+        if (account_id
+                and dialogs.ask(self, "Xóa tài khoản", "Chuyển tài khoản này vào thùng rác?",
+                                "Chuyển vào thùng rác")
+                and dialogs.attempt(self, "Chưa xóa được", lambda: self.vault.set_deleted(account_id, True))):
             self.load_data()
 
     def open_recycle_bin(self):

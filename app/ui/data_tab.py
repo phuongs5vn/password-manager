@@ -8,7 +8,7 @@ from app import backup, legacy
 from app.ui import dialogs
 from app.ui.password_form import NewPasswordForm
 from app.ui.theme import button_style
-from app.vault import VaultError, VaultLocked, now
+from app.vault import VaultError, now
 
 
 class BackupPasswordDialog(QDialog):
@@ -62,12 +62,7 @@ class DataTab(QWidget):
         self.update_old_file()
 
     def _guard(self, action):
-        try:
-            action()
-        except VaultLocked:
-            pass  # app vừa tự khóa trong lúc đang hỏi
-        except (VaultError, OSError) as error:
-            dialogs.warn(self, "Chưa thực hiện được", str(error))
+        dialogs.attempt(self, "Chưa thực hiện được", action)
 
     def update_old_file(self):
         path = legacy.old_file(self.vault)
@@ -93,9 +88,12 @@ class DataTab(QWidget):
         if not path:
             return
         count = backup.write_backup(self.vault, path, dialog.form.password())
-        self.vault.set_settings(last_backup_at=now())
-        self.update_old_file()
         text = f"Đã sao lưu và kiểm tra lại {count} tài khoản, tính cả thùng rác."
+        try:
+            self.vault.set_settings(last_backup_at=now())
+        except VaultError as error:  # bản sao lưu đã có thật, chỉ thiếu ngày sao lưu trong kho
+            text += f"\n\nNhưng app chưa ghi được ngày sao lưu vào kho. {error}"
+        self.update_old_file()
         if self.vault.damaged:
             text += f"\n\nCó {self.vault.damaged} bản ghi hỏng trong kho nên không nằm trong bản sao lưu này."
         dialogs.info(self, "Đã sao lưu", text)
@@ -131,13 +129,16 @@ class DataTab(QWidget):
             if password is None:
                 return
             imported = backup.read_file(path, password)
-        duplicates = backup.count_duplicates(self.vault, imported.accounts)
+        duplicates, different = backup.count_duplicates(self.vault, imported.accounts)
         keep = False
         if duplicates:
+            detail = (f"Trong đó {different} mục có mật khẩu hoặc ghi chú khác với bản trong kho. "
+                      "Nếu bỏ qua thì mật khẩu và ghi chú khác đó không được nhập." if different else
+                      "Mật khẩu và ghi chú của các mục trùng đều giống bản trong kho.")
             choice = dialogs.choose(
                 self, "Có tài khoản trùng",
                 f"{duplicates} trong {len(imported.accounts)} tài khoản trùng cả tên, username và địa chỉ web "
-                "với tài khoản đã có (tính cả thùng rác). App không ghi đè tài khoản nào.",
+                f"với tài khoản đã có (tính cả thùng rác).\n\n{detail}\n\nApp không ghi đè tài khoản nào.",
                 ["Bỏ qua mục trùng", "Giữ cả hai"])
             if choice is None:
                 return

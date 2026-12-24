@@ -40,7 +40,10 @@ def _write(vault, path, content, check=None):
         raise BackupError("Không thể ghi đè lên file kho.")
     temp = path.with_name(path.name + ".tmp")
     try:
-        temp.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
+        with open(temp, "w", encoding="utf-8") as file:
+            file.write(json.dumps(content, ensure_ascii=False, indent=2))
+            file.flush()
+            os.fsync(file.fileno())  # mất điện ngay sau khi thay thì vẫn còn đủ nội dung
         if check:
             check(temp)
         os.replace(temp, path)
@@ -144,9 +147,16 @@ def _account(item, number):
 # ----------------------------------------------------------------------- nhập
 
 def count_duplicates(vault, accounts):
-    """Số tài khoản trùng cả tên, username và địa chỉ web với kho, tính cả thùng rác."""
-    existing = {a.identity for a in vault.all_accounts()}
-    return sum(a.identity in existing for a in accounts)
+    """Trả về (số trùng, số khác) so với kho, tính cả thùng rác.
+
+    Trùng là cùng tên, username và địa chỉ web. Khác là trùng như vậy nhưng mật khẩu hoặc
+    ghi chú không giống bản nào trong kho, nên bỏ qua thì phần khác đó không vào kho.
+    """
+    existing = {}
+    for account in vault.all_accounts():
+        existing.setdefault(account.identity, set()).add((account.password, account.note))
+    duplicates = [a for a in accounts if a.identity in existing]
+    return len(duplicates), sum((a.password, a.note) not in existing[a.identity] for a in duplicates)
 
 
 def apply_import(vault, imported, keep_duplicates):
@@ -154,7 +164,5 @@ def apply_import(vault, imported, keep_duplicates):
     current = vault.all_accounts()
     existing = {a.identity for a in current}
     accounts = [a for a in imported.accounts if keep_duplicates or a.identity not in existing]
-    vault.add_many(accounts)
-    if imported.settings and not current:
-        vault.set_settings(**imported.settings)  # chỉ khi khôi phục sang kho trống
+    vault.add_many(accounts, None if current else imported.settings)  # cài đặt chỉ vào kho trống
     return len(accounts)

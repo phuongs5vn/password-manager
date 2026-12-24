@@ -2,7 +2,7 @@
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QLabel, QLineEdit,
                                QMessageBox, QVBoxLayout)
 
-from app.vault import VaultLocked
+from app.vault import VaultError, VaultLocked
 
 
 def dispose(widget):
@@ -24,6 +24,18 @@ def info(parent, title, text):
 
 def warn(parent, title, text):
     _message(parent, QMessageBox.Warning, title, text)
+
+
+def attempt(parent, title, action):
+    """Chạy một việc ghi dữ liệu. Lỗi thì báo và trả về False, để nơi gọi giữ nguyên hộp thoại."""
+    try:
+        action()
+    except VaultLocked:
+        return False  # app vừa khóa trong lúc đang hỏi, mọi hộp thoại đã đóng
+    except (VaultError, OSError) as error:
+        warn(parent, title, str(error))
+        return False
+    return True
 
 
 def ask(parent, title, text, yes="Đồng ý", no="Hủy"):
@@ -86,6 +98,9 @@ def confirm_master(parent, vault):
         if vault.verify_password(password):
             return password
     except VaultLocked:
+        return None
+    except VaultError as error:
+        warn(parent, "Chưa kiểm tra được mật khẩu", str(error))
         return None
     warn(parent, "Sai mật khẩu", "Mật khẩu chính chưa đúng.")
     return None

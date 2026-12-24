@@ -3,7 +3,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QLabel, QLineEdi
                                QVBoxLayout, QWidget)
 
 from app.ui import dialogs
-from app.vault import VaultError, password_problem
+from app.vault import password_problem
 
 LOSS_WARNING = "Quên mật khẩu này là mất toàn bộ dữ liệu. App không có cách nào khôi phục."
 HINT = "Ít nhất 12 ký tự. Nên dùng một cụm nhiều từ dễ nhớ với riêng bạn."
@@ -71,9 +71,6 @@ class ChangePasswordDialog(QDialog):
         if problem:
             dialogs.warn(self, "Chưa đổi được", problem)
             return
-        try:
-            self.vault.change_password(self.current.text(), self.form.password())
-        except VaultError as error:
-            dialogs.warn(self, "Chưa đổi được", str(error))
-            return
-        self.accept()
+        if dialogs.attempt(self, "Chưa đổi được", lambda: self.vault.change_password(
+                self.current.text(), self.form.password())):
+            self.accept()

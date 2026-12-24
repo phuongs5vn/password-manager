@@ -1,11 +1,15 @@
 import json
+import os
 from dataclasses import replace
 
 import pytest
+from PySide6.QtWidgets import QFileDialog
 
 from app import backup, crypto
 from app.backup import BackupError, NeedPassword
-from app.vault import Account, Vault
+from app.ui import dialogs
+from app.ui.settings_dialog import SettingsDialog
+from app.vault import Account, Vault, VaultError
 
 from tests.conftest import PASSWORD
 from tests.test_vault import ACCOUNTS, plain
@@ -113,7 +117,7 @@ def test_import_is_all_or_nothing(vault, empty, saved, monkeypatch):
         return original(*args)
 
     monkeypatch.setattr(Vault, "_seal_record", staticmethod(fail_on_third))
-    with pytest.raises(OSError):
+    with pytest.raises(VaultError):
         backup.apply_import(empty, imported, False)
     again = Vault(empty.path)
     again.unlock(PASSWORD)
@@ -124,7 +128,7 @@ def test_duplicates(vault, saved):
     changed = replace(vault.accounts()[0], password="mới hơn")
     vault.save(changed)
     imported = backup.read_file(saved, SECRET)
-    assert backup.count_duplicates(vault, imported.accounts) == 3
+    assert backup.count_duplicates(vault, imported.accounts) == (3, 1)
     assert backup.apply_import(vault, imported, keep_duplicates=False) == 0
     assert vault.get(changed.id).password == "mới hơn"  # không ghi đè
     assert backup.apply_import(vault, imported, keep_duplicates=True) == 3
@@ -134,7 +138,7 @@ def test_duplicates(vault, saved):
 
 def test_same_name_but_other_username_is_not_a_duplicate(vault):
     other = replace(ACCOUNTS[0], username="nguoi.khac")
-    assert backup.count_duplicates(vault, [other]) == 0
+    assert backup.count_duplicates(vault, [other]) == (0, 0)
 
 
 def test_settings_are_restored_only_into_an_empty_vault(vault, empty, saved):
@@ -156,3 +160,69 @@ def test_failed_backup_keeps_the_previous_one(vault, saved, monkeypatch):
     with pytest.raises(BackupError, match="không khớp"):
         backup.write_backup(vault, saved, SECRET)
     assert saved.read_bytes() == before and not list(saved.parent.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("write", [lambda v, p: backup.write_backup(v, p, SECRET), backup.export_json],
+                         ids=["sao lưu", "json"])
+def test_file_is_flushed_to_disk_before_it_replaces_the_old_one(vault, tmp_path, monkeypatch, write):
+    path = tmp_path / "luu.pmbackup"
+    path.write_text("bản cũ", encoding="utf-8")
+    steps = []
+
+    def fsync(handle):
+        # Lúc này file tạm phải có đủ nội dung, không còn phần nào nằm trong bộ đệm của Python
+        content = path.with_name(path.name + ".tmp").read_text(encoding="utf-8")
+        assert json.loads(content)["version"] == 1
+        steps.append("fsync")
+        real_fsync(handle)
+
+    def replace_file(source, target):
+        steps.append("replace")
+        real_replace(source, target)
+
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace_file)
+    write(vault, path)
+    assert steps == ["fsync", "replace"]
+
+
+# --------------------------------------------- mục trùng nhưng khác mật khẩu, ghi chú
+
+@pytest.mark.parametrize("changes, expected", [
+    ([{}, {}], "đều giống"),
+    ([{"password": "khác"}, {}], "1 mục có mật khẩu hoặc ghi chú khác"),
+    ([{"password": "khác"}, {"note": "khác"}], "2 mục có mật khẩu hoặc ghi chú khác"),
+    ([{"category": "Game", "is_favorite": False}, {}], "đều giống"),
+])
+def test_import_says_how_many_duplicates_differ(controller, dash, qtbot, monkeypatch, messages, tmp_path,
+                                                changes, expected):
+    dash.vault.save(Account(title="GitHub", username="an", password="gia", note="cũ"))
+    path = tmp_path / "nhap.json"
+    accounts = sorted(dash.vault.accounts(), key=lambda a: a.title)
+    path.write_text(json.dumps([{**a.to_dict(), **change} for a, change in zip(accounts, changes)]),
+                    encoding="utf-8")
+    settings = SettingsDialog(controller.session)
+    qtbot.addWidget(settings)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    asked = []
+    monkeypatch.setattr(dialogs, "choose", lambda parent, title, text, options: asked.append(text))
+    settings.data_tab.btn_import.click()
+    assert expected in asked[0]
+    assert len(dash.vault.accounts()) == 2
+
+
+def test_a_copy_equal_to_any_existing_one_does_not_count_as_different(controller, dash, qtbot, monkeypatch,
+                                                                      tmp_path):
+    """Kho có hai mục cùng tên với mật khẩu khác nhau: nhập lại đúng một trong hai thì không mất gì."""
+    [account] = dash.vault.accounts()
+    dash.vault.save(replace(account, id="", password="bản thứ hai"))
+    path = tmp_path / "nhap.json"
+    path.write_text(json.dumps([account.to_dict()]), encoding="utf-8")
+    settings = SettingsDialog(controller.session)
+    qtbot.addWidget(settings)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    asked = []
+    monkeypatch.setattr(dialogs, "choose", lambda parent, title, text, options: asked.append(text))
+    settings.data_tab.btn_import.click()
+    assert "đều giống" in asked[0]

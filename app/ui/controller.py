@@ -55,6 +55,7 @@ class AppController(QObject):
         self.hotkey.unregister()
         dashboard, self.dashboard = self.dashboard, None
         dashboard.wipe()
+        self.clipboard.clear_if_ours()  # clipboard đang bận thì nó tự hẹn giờ thử lại
         dialogs.close_all()
         # Đang thu nhỏ nghĩa là người dùng ở app khác, đừng nhảy ra cướp con trỏ của họ
         self._show_login(minimized=dashboard.isMinimized())

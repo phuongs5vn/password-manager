@@ -56,11 +56,12 @@ class LoginView(QWidget):
                     left = self.session.pin_attempts_left
                     self.notice.setText(f"Sai mã PIN, còn {left} lần." if left else
                                         "Sai mã PIN quá nhiều lần. Hãy dùng mật khẩu chính.")
-                    self.check_status()
             elif not self.session.unlock_password(text):
                 self.notice.setText("Sai mật khẩu chính.")
         except VaultError as error:
             self.notice.setText(str(error))
+        if not self.session.is_open:
+            self.check_status()  # phần PIN có thể vừa bị bỏ
 
 
 class WelcomeView(QWidget):
@@ -93,7 +94,7 @@ class WelcomeView(QWidget):
             layout.addWidget(widget)
 
     def migrate(self, path):
-        if path is None:
+        if path is None or not dialogs.attempt(self, "Chưa chuyển được", lambda: legacy.check_readable(path)):
             return
         dialog = MigrationDialog(path, self.session.vault.path, self)
         if dialogs.run(dialog):
@@ -108,9 +109,5 @@ class WelcomeView(QWidget):
         if problem:
             dialogs.warn(self, "Chưa tạo được kho", problem)
             return
-        try:
-            self.session.create(self.form.password())
-        except (VaultError, OSError) as error:
-            dialogs.warn(self, "Chưa tạo được kho", str(error))
-            return
-        self.form.clear()
+        if dialogs.attempt(self, "Chưa tạo được kho", lambda: self.session.create(self.form.password())):
+            self.form.clear()

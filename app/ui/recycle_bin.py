@@ -2,7 +2,6 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderV
                                QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from app.ui import dialogs
-from app.vault import VaultLocked
 
 
 class RecycleBinDialog(QDialog):
@@ -53,23 +52,19 @@ class RecycleBinDialog(QDialog):
     def restore_account(self):
         account_id = self._selected_id()
         if account_id:
-            self.vault.set_deleted(account_id, False)
-            self.load_data()
+            self._change("Chưa khôi phục được", lambda: self.vault.set_deleted(account_id, False))
 
     def delete_permanently(self):
         account_id = self._selected_id()
         if account_id and dialogs.ask(self, "Xóa vĩnh viễn",
                                       "Xóa hẳn tài khoản này? Không thể hoàn tác.", "Xóa hẳn"):
-            self._change(lambda: self.vault.delete(account_id))
+            self._change("Chưa xóa được", lambda: self.vault.delete(account_id))
 
     def empty_bin(self):
         if self.table.rowCount() and dialogs.ask(
                 self, "Dọn thùng rác", "Xóa hẳn mọi thứ trong thùng rác? Không thể hoàn tác.", "Xóa hết"):
-            self._change(self.vault.empty_trash)
+            self._change("Chưa xóa được", self.vault.empty_trash)
 
-    def _change(self, action):
-        try:
-            action()
+    def _change(self, error_title, action):
+        if dialogs.attempt(self, error_title, action):
             self.load_data()
-        except VaultLocked:
-            pass  # app vừa khóa trong lúc đang hỏi

@@ -70,6 +70,8 @@ Phần mã hóa dùng thư viện [cryptography](https://cryptography.io). App c
 
 - **Quên mật khẩu chính là mất toàn bộ dữ liệu.** Không có cách khôi phục nào.
 - Người có file kho vẫn thấy được số bản ghi, loại và dung lượng của chúng, cùng lựa chọn màu nền.
+- App không phát hiện được việc ai đó xóa bớt bản ghi trong file kho, hoặc thay cả file bằng một bản cũ của chính kho đó.
+- Đổi mật khẩu chính không bảo vệ các bản sao cũ của file kho. Ai có bản sao cũ và biết mật khẩu cũ thì vẫn mở được bản đó.
 - Python không bảo đảm xóa sạch khóa và mật khẩu khỏi RAM sau khi khóa.
 - Khi app đang khóa và có đặt PIN, người đọc được RAM của app có thể dò ra PIN. Hãy thoát hẳn app khi rời máy lâu.
 - App không chống được phần mềm độc hại đang chạy trên máy, ví dụ phần mềm ghi phím.

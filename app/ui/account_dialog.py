@@ -89,5 +89,5 @@ class AccountDialog(QDialog):
         if not self.title_input.text().strip() or not self.password_input.text():
             dialogs.warn(self, "Thiếu thông tin", "Cần có tên và mật khẩu.")
             return
-        self.vault.save(self.account())
-        self.accept()
+        if dialogs.attempt(self, "Chưa lưu tài khoản", lambda: self.vault.save(self.account())):
+            self.accept()

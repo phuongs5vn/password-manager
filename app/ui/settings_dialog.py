@@ -8,7 +8,6 @@ from app.ui import dialogs
 from app.ui.data_tab import DataTab
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.theme import button_style
-from app.vault import VaultError
 
 
 class SettingsDialog(QDialog):
@@ -122,10 +121,7 @@ class SettingsDialog(QDialog):
         if dialogs.ask_secret(self, "Đặt mã PIN", "Gõ lại mã PIN lần nữa:") != pin:
             dialogs.warn(self, "Chưa đặt mã PIN", "Hai lần gõ mã PIN chưa giống nhau.")
             return
-        try:
-            self.session.set_pin(password, pin)
-        except VaultError as error:
-            dialogs.warn(self, "Chưa đặt mã PIN", str(error))
+        if not dialogs.attempt(self, "Chưa đặt mã PIN", lambda: self.session.set_pin(password, pin)):
             return
         self.update_pin_buttons()
         dialogs.info(self, "Đã đặt mã PIN", "Lần tới khi app tự khóa, bạn mở lại được bằng mã PIN.")
@@ -134,10 +130,7 @@ class SettingsDialog(QDialog):
         password = dialogs.confirm_master(self, self.vault)
         if password is None:
             return
-        try:
-            self.session.remove_pin(password)
-        except VaultError as error:
-            dialogs.warn(self, "Chưa gỡ được mã PIN", str(error))
+        if not dialogs.attempt(self, "Chưa gỡ được mã PIN", lambda: self.session.remove_pin(password)):
             return
         self.update_pin_buttons()
         dialogs.info(self, "Đã gỡ mã PIN", "Từ giờ app chỉ mở bằng mật khẩu chính.")
@@ -154,13 +147,13 @@ class SettingsDialog(QDialog):
                          f"Một app khác đang dùng {hotkey}. Hãy chọn phím khác.")
             return
         theme = self.theme_combo.currentData()
-        if theme != self.vault.get_pref("theme", "dark"):
-            self.vault.set_pref("theme", theme)
-            dialogs.info(self, "Đã lưu", "Màu nền mới có hiệu lực khi mở lại app.")
-        if not self.session.is_open:
+        new_theme = theme != self.vault.get_pref("theme", "dark")
+        if not dialogs.attempt(self, "Chưa lưu cài đặt", lambda: self.vault.set_settings(
+                {"theme": theme}, human_typing=self.human_typing_cb.isChecked(),
+                auto_lock=self.auto_lock_cb.isChecked(),
+                autofill_delay=self.delay_combo.currentData(), hotkey=hotkey)):
             return
-        self.vault.set_settings(human_typing=self.human_typing_cb.isChecked(),
-                                auto_lock=self.auto_lock_cb.isChecked(),
-                                autofill_delay=self.delay_combo.currentData(), hotkey=hotkey)
         self.session.apply_auto_lock()
+        if new_theme:
+            dialogs.info(self, "Đã lưu", "Màu nền mới có hiệu lực khi mở lại app.")
         self.accept()
