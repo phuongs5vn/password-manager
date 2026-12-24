@@ -4,3 +4,9 @@ build/
 dist/
 __pycache__/
 .venv/
+*.db-journal
+*.db-wal
+*.db-shm
+*.pmbackup
+*.csv
+.pytest_cache/
