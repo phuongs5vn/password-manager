@@ -9,13 +9,14 @@ from app.ui import dialogs
 from app.ui.account_dialog import CATEGORIES, AccountDialog, category_label
 from app.ui.filling import Filler
 from app.ui.recycle_bin import RecycleBinDialog
+from app.ui.weekly_card import WeeklyCard
 from app.ui.widgets import Choices, account_table, button, card, flow, page_header
 
 COLUMNS = ("ID", "Tên", "Username", "Danh mục", "Yêu thích", "Ghi chú")
 
 
 class VaultPage(QWidget):
-    def __init__(self, session, autofill, clipboard, say):
+    def __init__(self, session, autofill, clipboard, say, checker):
         """say(text) hiện một câu ở dòng trạng thái của cửa sổ chính."""
         super().__init__()
         self.session = session
@@ -38,6 +39,7 @@ class VaultPage(QWidget):
         top.addWidget(self.btn_add)
         top.addWidget(self.btn_bin)
 
+        self.weekly = WeeklyCard(session, checker, self.open_editor, say)
         self.chips = flow()
         self.chip_group = Choices()
 
@@ -65,6 +67,7 @@ class VaultPage(QWidget):
         layout.setSpacing(12)
         layout.addLayout(page_header("Kho của bạn", "Tài khoản đang giữ"))
         layout.addLayout(top)
+        layout.addWidget(self.weekly)
         layout.addWidget(self.chips)
         layout.addWidget(card(self.table), 1)
         layout.addLayout(actions)
@@ -77,6 +80,7 @@ class VaultPage(QWidget):
 
     def load_data(self):
         """Gọi sau mỗi lần dữ liệu trong kho thay đổi."""
+        self.weekly.load()
         self._load_chips()
         self.load_table()
 
@@ -135,6 +139,7 @@ class VaultPage(QWidget):
         """Bỏ mọi nội dung đang hiện, gọi khi khóa app."""
         self.autofill.changed.disconnect(self.update_autofill_button)
         self.filler.close()
+        self.weekly.wipe()
         self.search_bar.blockSignals(True)
         self.search_bar.clear()
         self.table.setRowCount(0)

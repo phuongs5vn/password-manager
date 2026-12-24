@@ -146,6 +146,8 @@ class Vault:
         self._anchors = {}
         self._settings = {}
         self._settings_id = None
+        self._weekly = {}
+        self._weekly_id = None
 
     # ------------------------------------------------------------- file kho
 
@@ -294,6 +296,8 @@ class Vault:
                     self._anchors[record_id] = Anchor(record_id, data["name"], data["kind"])
                 elif kind == "settings":
                     self._settings, self._settings_id = data, record_id
+                elif kind == "weekly":
+                    self._weekly, self._weekly_id = data, record_id
             except (crypto.InvalidTag, ValueError, TypeError, AttributeError, KeyError):
                 self.damaged += 1
         self._data_key = data_key
@@ -515,6 +519,17 @@ class Vault:
         merged, settings_id = self._merge_settings(values)
         self._write([("settings", settings_id, merged)], prefs)
         self._settings, self._settings_id = merged, settings_id
+
+    def weekly(self):
+        """Việc của tuần, xem weekly.py. Trống nếu chưa chọn lần nào."""
+        self._require_open()
+        return dict(self._weekly)
+
+    def set_weekly(self, data):
+        self._require_open()
+        record_id = self._weekly_id or str(uuid.uuid4())
+        self._write([("weekly", record_id, data)])
+        self._weekly, self._weekly_id = dict(data), record_id
 
     def get_pref(self, key, default=None):
         """prefs đọc được khi kho đang khóa, nên chỉ chứa thứ không nhạy cảm như màu nền."""

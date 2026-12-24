@@ -23,9 +23,9 @@ class MainWindow(QWidget):
         self.resize(*WINDOW_SIZE)
 
         self.status = label("", "soft", wrap=True)
-        self.vault_page = VaultPage(session, autofill, clipboard, self.say)
-        self.map_page = MapPage(session, lambda account_id: self.vault_page.open_editor(account_id, links=True))
         self.checker = Checker()
+        self.vault_page = VaultPage(session, autofill, clipboard, self.say, self.checker)
+        self.map_page = MapPage(session, lambda account_id: self.vault_page.open_editor(account_id, links=True))
         self.health_page = HealthPage(session, self.checker, self.vault_page.open_editor)
         self.settings_page = SettingsPage(session, self.hotkey_free, self.say)
         self.settings_page.saved.connect(self._settings_saved)
@@ -67,6 +67,8 @@ class MainWindow(QWidget):
                 ("Cài đặt", self.settings_page))
 
     def show_page(self, page):
+        if page is self.vault_page:
+            page.weekly.load()  # điểm tựa có thể vừa đổi ở trang Bản đồ
         if page is self.settings_page:
             page.load_values()  # bỏ những thay đổi chưa lưu ở lần xem trước
         elif page in (self.map_page, self.health_page):
