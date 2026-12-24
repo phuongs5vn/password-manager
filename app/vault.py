@@ -442,10 +442,18 @@ class Vault:
         self._require_open()
         return replace(self._accounts[account_id])
 
+    def record_ids(self):
+        """id của mọi bản ghi đọc được, mọi loại. Bản ghi mới trùng id sẽ đè lên bản ghi cũ."""
+        self._require_open()
+        images = {e.image for e in self._journal.values() if e.image}
+        others = {self._settings_id, self._weekly_id} - {None}
+        return {*self._accounts, *self._anchors, *self._journal, *images, *others}
+
     def add_many(self, accounts, settings=None, anchors=(), journal=(), images=None):
         """Thêm nguyên trạng, giữ mọi ngày tháng. id trống hoặc đã có thì cấp id mới.
 
-        Phần còn lại dùng khi nhập file, được ghi cùng lúc và phải có id sẵn. images là {id: ảnh}.
+        Phần còn lại dùng khi nhập file, được ghi cùng lúc. Chúng phải có id sẵn và khác
+        mọi id trong record_ids(). images là {id: ảnh}.
         """
         self._require_open()
         added = {}

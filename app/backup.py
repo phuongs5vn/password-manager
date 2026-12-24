@@ -246,7 +246,7 @@ def apply_import(vault, imported, keep_duplicates):
     # Trong file, Đường vào trỏ theo id của file. Vào kho thì mỗi mục có thể mang id khác.
     ids = {a.id: existing[a.identity] for a in imported.accounts if a.id and a.identity in existing}
     anchors, known = [], {(a.name, a.kind): a.id for a in vault.anchors()}
-    taken = {a.id for a in current} | set(known.values())
+    taken = vault.record_ids()
     for anchor in imported.anchors:
         key = (anchor.name, anchor.kind)
         if key not in known:
@@ -258,17 +258,16 @@ def apply_import(vault, imported, keep_duplicates):
         renamed.append(replace(account, id=_free_id(account.id, taken)))
         if account.id:
             ids[account.id] = renamed[-1].id
-    journal, images = _new_entries(vault, imported, ids)
+    journal, images = _new_entries(vault, imported, ids, taken)
     vault.add_many([a.with_links(ids.get) for a in renamed],
                    None if current else imported.settings,  # cài đặt chỉ vào kho trống
                    anchors, journal, images)
     return len(accounts)
 
 
-def _new_entries(vault, imported, ids):
+def _new_entries(vault, imported, ids, taken):
     """Các mục nhật ký chưa có trong kho, đã đổi sang id của kho. Trả về (các mục, ảnh của chúng)."""
     current = vault.journal()
-    taken = {e.id for e in current} | {e.image for e in current}
     entries, images = [], {}
     for entry in imported.journal:
         entry = replace(entry, account_id=ids[entry.account_id])

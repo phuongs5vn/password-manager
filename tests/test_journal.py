@@ -16,7 +16,7 @@ from app.ui import journal_tab, photos
 from app.ui.account_dialog import AccountDialog
 from app.ui.journal_tab import EntryDialog, JournalTab, PhotoView
 from app.ui.recycle_bin import RecycleBinDialog
-from app.vault import Account, Entry, Vault, VaultError, VaultLocked
+from app.vault import Account, Anchor, Entry, Vault, VaultError, VaultLocked
 from tests.conftest import PASSWORD, unlock
 
 SECRET = "mật khẩu sao lưu giả"
@@ -273,6 +273,26 @@ def test_keeping_both_gives_the_copy_its_own_journal(full, tmp_path):
     assert len(full.all_accounts()) == 4 and len(journal(full)) == 6
     full.delete("mail")
     assert len(journal(full)) == 4 and all(row[3] for row in journal(full) if row[1] != "2021-01-01")
+
+
+def test_ids_in_a_file_never_overwrite_other_records(full, photo):
+    """Mọi loại bản ghi dùng chung một cột id, nên mục nhật ký trùng id với tài khoản sẽ đè mất tài khoản."""
+    full.set_settings(autofill_delay=2)
+    full.set_weekly({"week": "2026-12-21", "task": None, "closed": False, "snoozed": {}})
+    anchor = full.save_anchor(Anchor(name="SIM mẫu"))
+    [game] = full.journal("game")
+    before = journal(full)
+    others = [anchor.id, full._settings_id, full._weekly_id, game.id, game.image]
+    accounts = [Account(id=other, title=f"Mới {n}", password="x") for n, other in enumerate(others)]
+    entries = [Entry(id=other, account_id=accounts[0].id, date="2020-01-01", text=f"đè {n}", image=other)
+               for n, other in enumerate(["mail", "game", *others])]
+    backup.apply_import(full, backup.Imported(accounts, {}, [Anchor("mail", "SIM khác")], entries,
+                                              {e.image: photo for e in entries}), False)
+    again = reopen(full)
+    assert again.damaged == 0 and len(again.accounts()) == 2 + len(accounts)
+    assert again.get("mail").title == "Mail mẫu" and again.setting("autofill_delay") == 2
+    assert again.weekly()["week"] == "2026-12-21" and {a.name for a in again.anchors()} == {"SIM mẫu", "SIM khác"}
+    assert [row for row in journal(again) if row[0] != "Mới 0"] == before and len(journal(again)) == 3 + len(entries)
 
 
 @pytest.mark.parametrize("entry", [{"account": "a"}, {"account": "a", "date": "hôm qua", "text": "x"},
