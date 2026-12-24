@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QVBoxLa
 from app import backup, legacy
 from app.ui import dialogs
 from app.ui.password_form import NewPasswordForm
+from app.ui.theme import button_style
 from app.vault import VaultError, VaultLocked, now
 
 
@@ -40,16 +41,18 @@ class DataTab(QWidget):
         self.session = session
         self.vault = session.vault
         self.btn_backup = QPushButton("🔒 Sao lưu mã hóa (nên dùng)")
-        self.btn_backup.setStyleSheet("background-color: #198754; padding: 8px; font-weight: bold;")
+        self.btn_backup.setStyleSheet(button_style("#198754"))
         self.btn_backup.clicked.connect(lambda: self._guard(self.make_backup))
         self.btn_import = QPushButton("📥 Nhập từ bản sao lưu hoặc JSON")
+        self.btn_import.setStyleSheet(button_style("#444444"))
         self.btn_import.clicked.connect(lambda: self._guard(self.import_file))
         self.btn_export = QPushButton("📤 Xuất JSON không mã hóa")
+        self.btn_export.setStyleSheet(button_style("#444444"))
         self.btn_export.clicked.connect(lambda: self._guard(self.export_json))
         self.old_file_note = QLabel()
         self.old_file_note.setWordWrap(True)
         self.btn_delete_old = QPushButton("Xóa file kho cũ")
-        self.btn_delete_old.setStyleSheet("background-color: #dc3545; padding: 8px;")
+        self.btn_delete_old.setStyleSheet(button_style("#dc3545"))
         self.btn_delete_old.clicked.connect(lambda: self._guard(self.delete_old_file))
         layout = QVBoxLayout(self)
         for widget in (self.btn_backup, self.btn_import, self.btn_export, self.old_file_note,

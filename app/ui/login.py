@@ -73,6 +73,7 @@ class WelcomeView(QWidget):
         self.setMinimumWidth(440)
         self.notice = QLabel(notice)
         self.notice.setWordWrap(True)
+        self.notice.setVisible(bool(notice))
         self.form = NewPasswordForm("Mật khẩu chính:")
         self.btn_create = QPushButton("Tạo kho mới")
         self.btn_create.clicked.connect(self.create)

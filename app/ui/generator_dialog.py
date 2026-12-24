@@ -2,6 +2,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QLabel, QLineEdit, QPushButto
                                QVBoxLayout)
 
 from app import generator
+from app.ui.theme import button_style
 
 GROUP_LABELS = {"lower": "Chữ thường (a-z)", "upper": "Chữ hoa (A-Z)",
                 "digits": "Số (0-9)", "symbols": "Ký hiệu (!@#…)"}
@@ -30,10 +31,10 @@ class PasswordGeneratorDialog(QDialog):
         self.result_display.setReadOnly(True)
 
         self.btn_generate = QPushButton("Sinh mật khẩu khác")
-        self.btn_generate.setStyleSheet("background-color: #198754; padding: 5px;")
+        self.btn_generate.setStyleSheet(button_style("#198754"))
         self.btn_generate.clicked.connect(self.generate)
         self.btn_use = QPushButton("Dùng mật khẩu này")
-        self.btn_use.setStyleSheet("background-color: #0d6efd; padding: 5px;")
+        self.btn_use.setStyleSheet(button_style("#0d6efd"))
         self.btn_use.clicked.connect(self.accept)
 
         layout.addWidget(QLabel("Độ dài:"))

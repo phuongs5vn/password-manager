@@ -7,6 +7,7 @@ from app.session import MIN_PIN_LENGTH, valid_pin
 from app.ui import dialogs
 from app.ui.data_tab import DataTab
 from app.ui.password_form import ChangePasswordDialog
+from app.ui.theme import button_style
 from app.vault import VaultError
 
 
@@ -64,12 +65,13 @@ class SettingsDialog(QDialog):
         tab = QWidget()
         layout = QVBoxLayout(tab)
         self.btn_password = QPushButton("Đổi mật khẩu chính")
+        self.btn_password.setStyleSheet(button_style("#444444"))
         self.btn_password.clicked.connect(self.change_password)
         self.btn_set_pin = QPushButton()
-        self.btn_set_pin.setStyleSheet("background-color: #198754; padding: 8px; color: white; font-weight: bold;")
+        self.btn_set_pin.setStyleSheet(button_style("#198754"))
         self.btn_set_pin.clicked.connect(self.set_pin)
         self.btn_remove_pin = QPushButton("Gỡ mã PIN")
-        self.btn_remove_pin.setStyleSheet("background-color: #dc3545; padding: 8px; color: white; font-weight: bold;")
+        self.btn_remove_pin.setStyleSheet(button_style("#dc3545"))
         self.btn_remove_pin.clicked.connect(self.remove_pin)
         note = QLabel("Mã PIN chỉ mở lại nhanh khi app tự khóa. Mở app mới thì vẫn cần mật khẩu chính.")
         note.setWordWrap(True)

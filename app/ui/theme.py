@@ -21,5 +21,18 @@ QDialog { background-color: #1e1e1e; }
 """
 
 
+# Ô đánh dấu mặc định của Windows chìm hẳn vào nền sáng nên phải tự vẽ
+CHECKBOX = """
+QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #8a8a8a; border-radius: 3px; }
+QCheckBox::indicator:checked { background-color: #0d6efd; border-color: #0d6efd; }
+"""
+
+
 def stylesheet(name):
-    return LIGHT if name == "light" else DARK
+    return (LIGHT if name == "light" else DARK) + CHECKBOX
+
+
+def button_style(color):
+    """Nút có màu riêng, và xám đi khi đang tắt."""
+    return (f"QPushButton {{ background-color: {color}; color: white; padding: 8px; font-weight: bold; }}"
+            "QPushButton:disabled { background-color: #3a3a3a; color: #8a8a8a; }")

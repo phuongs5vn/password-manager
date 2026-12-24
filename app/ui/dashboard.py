@@ -9,6 +9,7 @@ from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog, category_label
 from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.settings_dialog import SettingsDialog
+from app.ui.theme import button_style
 
 
 class DashboardView(QWidget):
@@ -27,13 +28,13 @@ class DashboardView(QWidget):
         self.search_bar.setPlaceholderText("Tìm tài khoản…")
         self.search_bar.textChanged.connect(self.load_data)
         self.btn_settings = QPushButton("⚙️ Cài đặt")
-        self.btn_settings.setStyleSheet("background-color: #444; font-weight: bold; padding: 8px;")
+        self.btn_settings.setStyleSheet(button_style("#444444"))
         self.btn_settings.clicked.connect(self.open_settings)
         self.btn_bin = QPushButton("🗑️ Thùng rác")
-        self.btn_bin.setStyleSheet("background-color: #6c757d; font-weight: bold; padding: 8px;")
+        self.btn_bin.setStyleSheet(button_style("#6c757d"))
         self.btn_bin.clicked.connect(self.open_recycle_bin)
         self.btn_add = QPushButton("+ Thêm tài khoản")
-        self.btn_add.setStyleSheet("background-color: #198754; font-weight: bold; padding: 8px;")
+        self.btn_add.setStyleSheet(button_style("#198754"))
         self.btn_add.clicked.connect(self.add_account)
         top_layout = QHBoxLayout()
         for widget in (self.search_bar, self.btn_settings, self.btn_bin, self.btn_add):
@@ -61,7 +62,7 @@ class DashboardView(QWidget):
         self.btn_autofill = QPushButton()
         self.btn_autofill.clicked.connect(self.toggle_autofill)
         self.btn_delete = QPushButton("Xóa")
-        self.btn_delete.setStyleSheet("background-color: #dc3545;")
+        self.btn_delete.setStyleSheet(button_style("#dc3545"))
         self.btn_delete.clicked.connect(self.delete_account)
         action_layout = QHBoxLayout()
         for button in (self.btn_copy_user, self.btn_copy_pass, self.btn_autofill, self.btn_delete):

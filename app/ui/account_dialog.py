@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabe
 
 from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
+from app.ui.theme import button_style
 from app.vault import Account
 
 # Kho lưu tên gốc bên trái, giao diện hiện tên bên phải
@@ -35,6 +36,7 @@ class AccountDialog(QDialog):
         self.password_input = QLineEdit(self.original.password)
         self.password_input.setEchoMode(QLineEdit.Password)
         self.btn_gen = QPushButton("Sinh")
+        self.btn_gen.setStyleSheet(button_style("#444444"))
         self.btn_gen.clicked.connect(self.open_generator)
         pass_layout = QHBoxLayout()
         pass_layout.addWidget(self.password_input)
