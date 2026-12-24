@@ -65,7 +65,7 @@ def test_login_screen_switches_to_the_master_password(controller, other, qtbot):
     assert login.password_input.placeholderText() == "Mật khẩu chính"
     login.password_input.setText(OTHER_PASSWORD)
     login.process_auth()
-    assert controller.dashboard.table.item(0, 1).text() == "Của kho khác"
+    assert controller.window.vault_page.table.item(0, 1).text() == "Của kho khác"
 
 
 @pytest.mark.parametrize("action", [

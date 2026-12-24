@@ -2,28 +2,25 @@
 from datetime import date
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
 from app import backup, legacy
 from app.ui import dialogs
 from app.ui.password_form import NewPasswordForm
-from app.ui.theme import button_style
+from app.ui.widgets import Dialog, breakable, button, flow, label
 from app.vault import VaultError, now
 
 
-class BackupPasswordDialog(QDialog):
+class BackupPasswordDialog(Dialog):
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Mật khẩu sao lưu")
-        self.setMinimumWidth(420)
+        super().__init__("Mật khẩu sao lưu", parent)
         self.form = NewPasswordForm(
             "Mật khẩu riêng cho bản sao lưu:",
             warning="Quên mật khẩu này thì không ai mở được bản sao lưu.")
-        button = QPushButton("Tiếp tục")
-        button.clicked.connect(self.save)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.form)
-        layout.addWidget(button)
+        self.btn_next = button("Tiếp tục", self.save, "primary")
+        self.btn_next.setDefault(True)
+        self.body.addWidget(self.form)
+        self.body.addWidget(self.btn_next)
 
     def save(self):
         problem = self.form.problem()
@@ -34,29 +31,23 @@ class BackupPasswordDialog(QDialog):
 
 
 class DataTab(QWidget):
-    settings_imported = Signal()
+    imported = Signal(bool)  # True nếu cài đặt cũng đổi theo
 
     def __init__(self, session):
         super().__init__()
         self.session = session
         self.vault = session.vault
-        self.btn_backup = QPushButton("🔒 Sao lưu mã hóa (nên dùng)")
-        self.btn_backup.setStyleSheet(button_style("#198754"))
-        self.btn_backup.clicked.connect(lambda: self._guard(self.make_backup))
-        self.btn_import = QPushButton("📥 Nhập từ bản sao lưu hoặc JSON")
-        self.btn_import.setStyleSheet(button_style("#444444"))
-        self.btn_import.clicked.connect(lambda: self._guard(self.import_file))
-        self.btn_export = QPushButton("📤 Xuất JSON không mã hóa")
-        self.btn_export.setStyleSheet(button_style("#444444"))
-        self.btn_export.clicked.connect(lambda: self._guard(self.export_json))
-        self.old_file_note = QLabel()
-        self.old_file_note.setWordWrap(True)
-        self.btn_delete_old = QPushButton("Xóa file kho cũ")
-        self.btn_delete_old.setStyleSheet(button_style("#dc3545"))
-        self.btn_delete_old.clicked.connect(lambda: self._guard(self.delete_old_file))
+        self.btn_backup = button("Sao lưu mã hóa", lambda: self._guard(self.make_backup), "primary")
+        self.btn_import = button("Nhập từ file", lambda: self._guard(self.import_file))
+        self.btn_export = button("Xuất JSON không mã hóa", lambda: self._guard(self.export_json))
+        self.old_file_note = label("", "danger", wrap=True)
+        self.btn_delete_old = button("Xóa file kho cũ", lambda: self._guard(self.delete_old_file), "danger")
         layout = QVBoxLayout(self)
-        for widget in (self.btn_backup, self.btn_import, self.btn_export, self.old_file_note,
-                       self.btn_delete_old):
+        layout.setSpacing(12)
+        layout.addWidget(label("Bản sao lưu mã hóa gồm mọi tài khoản và cài đặt, có mật khẩu riêng. "
+                               "Nhập được cả bản sao lưu lẫn file JSON.", "muted", wrap=True))
+        layout.addWidget(flow(self.btn_backup, self.btn_import, self.btn_export))
+        for widget in (self.old_file_note, self.btn_delete_old):
             layout.addWidget(widget)
         layout.addStretch()
         self.update_old_file()
@@ -71,7 +62,7 @@ class DataTab(QWidget):
             widget.setVisible(path is not None)
         self.btn_delete_old.setEnabled(ready)
         self.old_file_note.setText(
-            f"File kho cũ vẫn còn ở {path} và đọc được mà không cần mật khẩu. "
+            f"File kho cũ vẫn còn ở {breakable(path)} và đọc được mà không cần mật khẩu. "
             + ("Xem lại kho mới, thấy đủ dữ liệu rồi thì nên xóa file này." if ready else
                "Hãy tạo một bản sao lưu mã hóa trước, rồi nút xóa mới bấm được."))
 
@@ -145,8 +136,7 @@ class DataTab(QWidget):
             keep = choice == 1
         before = self.vault.settings()
         count = backup.apply_import(self.vault, imported, keep)
-        if self.vault.settings() != before:
-            self.settings_imported.emit()
+        self.imported.emit(self.vault.settings() != before)
         dialogs.info(self, "Đã nhập", f"Đã thêm {count} tài khoản, bỏ qua {len(imported.accounts) - count}.")
 
     # -------------------------------------------------------------- file kho cũ
@@ -155,7 +145,7 @@ class DataTab(QWidget):
         if dialogs.confirm_master(self, self.vault) is None:
             return
         if dialogs.ask(self, "Xóa file kho cũ",
-                       f"Xóa hẳn {legacy.old_file(self.vault)}?\n\nChỉ làm việc này khi bạn đã xem kho mới, "
+                       f"Xóa hẳn {breakable(legacy.old_file(self.vault))}?\n\nChỉ làm việc này khi bạn đã xem kho mới, "
                        "thấy đủ dữ liệu và đã cất bản sao lưu. Không thể hoàn tác.", "Xóa file cũ"):
             legacy.delete_old_file(self.vault)
             self.update_old_file()

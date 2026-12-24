@@ -1,29 +1,27 @@
-from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFileDialog
 
 from app import legacy
 from app.ui import dialogs
 from app.ui.password_form import NewPasswordForm, secret_field
+from app.ui.widgets import Dialog, breakable, button, label
 from app.vault import VaultError
 
 
-class MigrationDialog(QDialog):
+class MigrationDialog(Dialog):
     """Hỏi mật khẩu cũ, mật khẩu mới rồi chuyển. Thành công thì kho mới nằm ở self.vault."""
 
     def __init__(self, path, destination, parent=None):
-        super().__init__(parent)
+        super().__init__("Chuyển kho cũ", parent, width=480)
         self.path = path
         self.destination = destination
         self.vault = None
-        self.setWindowTitle("Chuyển kho cũ")
-        self.setMinimumWidth(460)
-        intro = QLabel(f"Kho cũ: {path}\n\nApp chỉ đọc file này, không sửa và không xóa nó.")
-        intro.setWordWrap(True)
+        intro = label(f"Kho cũ: {breakable(path)}\n\nApp chỉ đọc file này, không sửa và không xóa nó.", "soft", wrap=True)
         self.old_secret = secret_field()
         self.form = NewPasswordForm("Mật khẩu chính mới:")
-        self.btn_migrate = QPushButton("Chuyển sang kho mới")
-        self.btn_migrate.clicked.connect(self.migrate)
-        layout = QVBoxLayout(self)
-        for widget in (intro, QLabel("Mật khẩu chính cũ (hoặc mã PIN cũ):"), self.old_secret,
+        self.btn_migrate = button("Chuyển sang kho mới", self.migrate, "primary")
+        self.btn_migrate.setDefault(True)
+        layout = self.body
+        for widget in (intro, label("Mật khẩu chính cũ (hoặc mã PIN cũ):"), self.old_secret,
                        self.form, self.btn_migrate):
             layout.addWidget(widget)
 
@@ -42,7 +40,7 @@ class MigrationDialog(QDialog):
         dialogs.info(
             self, "Đã chuyển xong",
             f"Đã chuyển và kiểm tra lại {active} tài khoản, cùng {trashed} mục trong thùng rác.\n\n"
-            f"LƯU Ý: file cũ vẫn còn ở {self.path} và ai có file đó cũng đọc được mật khẩu mà không cần "
+            f"LƯU Ý: file cũ vẫn còn ở {breakable(self.path)} và ai có file đó cũng đọc được mật khẩu mà không cần "
             "mật khẩu chính. Hãy xem lại kho mới và tạo một bản sao lưu mã hóa, rồi xóa file cũ trong "
             "Cài đặt, mục Dữ liệu.\n\n"
             "Mã PIN cũ không chuyển sang. Bạn có thể đặt mã PIN mới trong Cài đặt, mục Bảo mật.")

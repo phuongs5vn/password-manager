@@ -1,83 +1,71 @@
+"""Trang Kho: tìm, lọc, xem và làm việc với tài khoản."""
 import webbrowser
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHeaderView,
-                               QLabel, QLineEdit, QMenu, QPushButton, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLineEdit, QMenu, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from app.ui import dialogs
-from app.ui.account_dialog import AccountDialog, category_label
+from app.ui.account_dialog import CATEGORIES, AccountDialog, category_label
 from app.ui.recycle_bin import RecycleBinDialog
-from app.ui.settings_dialog import SettingsDialog
-from app.ui.theme import button_style
+from app.ui.widgets import Choices, account_table, button, card, flow, page_header
+
+COLUMNS = ("ID", "Tên", "Username", "Danh mục", "Yêu thích", "Ghi chú")
 
 
-class DashboardView(QWidget):
-    def __init__(self, session, autofill, clipboard, hotkey):
+class VaultPage(QWidget):
+    def __init__(self, session, autofill, clipboard, say):
+        """say(text) hiện một câu ở dòng trạng thái của cửa sổ chính."""
         super().__init__()
         self.session = session
         self.vault = session.vault
         self.autofill = autofill
         self.clipboard = clipboard
-        self.hotkey = hotkey
-        self.setWindowTitle("Password Manager")
-        self.resize(800, 500)
-        layout = QVBoxLayout(self)
+        self.say = say
+        self.category = None  # None là tất cả
 
         self.search_bar = QLineEdit()
-        self.search_bar.setPlaceholderText("Tìm tài khoản…")
-        self.search_bar.textChanged.connect(self.load_data)
-        self.btn_settings = QPushButton("⚙️ Cài đặt")
-        self.btn_settings.setStyleSheet(button_style("#444444"))
-        self.btn_settings.clicked.connect(self.open_settings)
-        self.btn_bin = QPushButton("🗑️ Thùng rác")
-        self.btn_bin.setStyleSheet(button_style("#6c757d"))
-        self.btn_bin.clicked.connect(self.open_recycle_bin)
-        self.btn_add = QPushButton("+ Thêm tài khoản")
-        self.btn_add.setStyleSheet(button_style("#198754"))
-        self.btn_add.clicked.connect(self.add_account)
-        self.btn_lock = QPushButton("🔒 Khóa ngay")
-        self.btn_lock.setStyleSheet(button_style("#444444"))
-        self.btn_lock.clicked.connect(self.session.lock)
-        top_layout = QHBoxLayout()
-        for widget in (self.search_bar, self.btn_settings, self.btn_bin, self.btn_add, self.btn_lock):
-            top_layout.addWidget(widget)
+        self.search_bar.setPlaceholderText("Tìm theo tên, username hoặc URL")
+        self.search_bar.setToolTip("Ctrl+K")
+        self.search_bar.textChanged.connect(self.load_table)
+        self.btn_add = button("Thêm tài khoản", self.add_account, "primary")
+        self.btn_bin = button("Thùng rác", self.open_recycle_bin)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(self.search_bar, 1)
+        top.addWidget(self.btn_add)
+        top.addWidget(self.btn_bin)
 
-        self.table = QTableWidget()
-        self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels(["ID", "Tên", "Username", "Danh mục", "Yêu thích", "Ghi chú"])
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.hideColumn(0)
-        self.table.itemDoubleClicked.connect(self.edit_account)
+        self.chips = flow()
+        self.chip_group = Choices()
+
+        self.table = account_table(COLUMNS)
+        for column in (3, 4):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.table.cellActivated.connect(lambda *cell: self.edit_account())  # bấm đúp hoặc Enter
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_context_menu)
 
-        self.btn_copy_user = QPushButton("Chép username")
-        self.btn_copy_user.clicked.connect(self.copy_username)
-        self.btn_copy_pass = QPushButton("Chép mật khẩu")
-        self.btn_copy_pass.clicked.connect(self.copy_password)
-        self.btn_autofill = QPushButton()
-        self.btn_autofill.clicked.connect(self.toggle_autofill)
-        self.btn_delete = QPushButton("Xóa")
-        self.btn_delete.setStyleSheet(button_style("#dc3545"))
-        self.btn_delete.clicked.connect(self.delete_account)
-        action_layout = QHBoxLayout()
-        for button in (self.btn_copy_user, self.btn_copy_pass, self.btn_autofill, self.btn_delete):
-            action_layout.addWidget(button)
+        self.btn_edit = button("Sửa", self.edit_account)
+        self.btn_copy_user = button("Chép username", self.copy_username)
+        self.btn_copy_pass = button("Chép mật khẩu", self.copy_password)
+        self.btn_autofill = button("", self.toggle_autofill)
+        self.btn_delete = button("Xóa", self.delete_account, "danger")
+        actions = QHBoxLayout()
+        actions.setSpacing(12)
+        for widget in (self.btn_edit, self.btn_copy_user, self.btn_copy_pass, self.btn_autofill):
+            actions.addWidget(widget)
+        actions.addStretch()
+        actions.addWidget(self.btn_delete)
 
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-
-        layout.addLayout(top_layout)
-        layout.addWidget(self.table)
-        layout.addLayout(action_layout)
-        layout.addWidget(self.status)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        layout.addLayout(page_header("Kho của bạn", "Tài khoản đang giữ"))
+        layout.addLayout(top)
+        layout.addWidget(self.chips)
+        layout.addWidget(card(self.table), 1)
+        layout.addLayout(actions)
 
         autofill.changed.connect(self.update_autofill_button)
         self.update_autofill_button()
@@ -86,23 +74,49 @@ class DashboardView(QWidget):
     # ------------------------------------------------------------ hiển thị
 
     def load_data(self):
-        query = self.search_bar.text().casefold()
+        """Gọi sau mỗi lần dữ liệu trong kho thay đổi."""
+        self._load_chips()
+        self.load_table()
+
+    def _load_chips(self):
+        used = {account.category for account in self.vault.accounts()}
+        if self.category not in used:
+            self.category = None
+        self.chip_group.clear()
+        order = [c for c in CATEGORIES if c in used] + sorted(used - set(CATEGORIES))
+        for category in [None, *order]:
+            text = "Tất cả" if category is None else category_label(category) or "Chưa chọn"
+            chip = button(text, lambda c=category: self.show_category(c), "chip", checkable=True)
+            chip.setChecked(category == self.category)
+            self.chips.layout().addWidget(self.chip_group.add(chip))
+        self.chips.setVisible(len(order) > 1)
+
+    def show_category(self, category):
+        self.category = category
+        self.load_table()
+
+    def load_table(self):
+        query = self.search_bar.text().strip().casefold()
+        selected = self.selected_id()
         self.table.setRowCount(0)
         for account in self.vault.accounts():
-            if query not in account.title.casefold() and query not in account.username.casefold():
+            if self.category is not None and account.category != self.category:
+                continue
+            if not any(query in text.casefold() for text in (account.title, account.username, account.url)):
                 continue
             row = self.table.rowCount()
             self.table.insertRow(row)
             values = (account.id, account.title, account.username, category_label(account.category),
-                      "⭐" if account.is_favorite else "", account.note)
+                      "★" if account.is_favorite else "", account.note)
             for column, text in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(text))
             self.table.item(row, 4).setTextAlignment(Qt.AlignCenter)
+            if account.id == selected:
+                self.table.setCurrentCell(row, 1)
 
-    def set_status(self, text, alert=False):
-        self.status.setText(text)
-        if alert:
-            QApplication.alert(self)  # nháy biểu tượng trên thanh taskbar, không cướp con trỏ
+    def focus_search(self):
+        self.search_bar.setFocus()
+        self.search_bar.selectAll()
 
     def update_autofill_button(self):
         if not self.session.is_open:
@@ -121,7 +135,6 @@ class DashboardView(QWidget):
         self.search_bar.blockSignals(True)
         self.search_bar.clear()
         self.table.setRowCount(0)
-        self.status.clear()
 
     # ------------------------------------------------------------ thao tác
 
@@ -160,7 +173,7 @@ class DashboardView(QWidget):
             self.load_data()
 
     def edit_account(self):
-        account_id = self.selected_id()
+        account_id = self._selected_or_warn()
         if account_id and dialogs.run(AccountDialog(self.vault, self.clipboard.copy_secret,
                                                     self.vault.get(account_id), self)):
             self.load_data()
@@ -193,9 +206,9 @@ class DashboardView(QWidget):
     def _copy(self, copy, text, message):
         try:
             copy(text)
-            self.set_status(message)
+            self.say(message)
         except Exception:
-            self.set_status("Không chép được vì app khác đang giữ clipboard. Hãy thử lại.")
+            self.say("Không chép được vì app khác đang giữ clipboard. Hãy thử lại.")
 
     # ------------------------------------------------------------- tự điền
 
@@ -211,10 +224,8 @@ class DashboardView(QWidget):
         """Người dùng đang ở cửa sổ khác, nên chỉ báo ở dòng trạng thái, không mở hộp thoại."""
         if self.autofill.active:
             self.autofill.cancel()
-        elif QApplication.activeModalWidget() is not None:
-            return
         elif self.selected_id() is None:
-            self.set_status("Hãy chọn một tài khoản trong bảng trước khi bấm phím tắt.", alert=True)
+            self.say("Hãy chọn một tài khoản trong bảng trước khi bấm phím tắt.")
         else:
             self._start_autofill(self.selected_id())
 
@@ -223,35 +234,7 @@ class DashboardView(QWidget):
             account = self.vault.get(account_id)
             return account.username, account.password
 
-        self.set_status("Hãy đặt con trỏ vào ô username của trang cần đăng nhập.")
-        self.showMinimized()
+        self.say("Hãy đặt con trỏ vào ô username của trang cần đăng nhập.")
+        self.window().showMinimized()
         self.autofill.start(credentials, self.vault.setting("autofill_delay"),
                             self.vault.setting("human_typing"))
-
-    # ------------------------------------------------------------- cài đặt
-
-    def open_settings(self):
-        # Nhả phím tắt khi mở Cài đặt, nếu không thì bấm phím đó trong ô đổi phím sẽ chạy tự điền
-        self.hotkey.unregister()
-        dialogs.run(SettingsDialog(self.session, self._hotkey_free, self))
-        if self.session.is_open:
-            self.session.apply_auto_lock()
-            self.load_data()  # có thể vừa nhập thêm tài khoản
-            self.register_hotkey()
-            self.update_autofill_button()
-
-    def _hotkey_free(self, text):
-        free = self.hotkey.register(text)
-        self.hotkey.unregister()
-        return free
-
-    def warn_about_damage(self):
-        if self.vault.damaged:
-            self.set_status(f"Có {self.vault.damaged} bản ghi bị hỏng nên không đọc được. "
-                            "App giữ nguyên chúng trong file kho. Hãy khôi phục từ bản sao lưu nếu thiếu tài khoản.")
-
-    def register_hotkey(self):
-        text = self.vault.setting("hotkey")
-        if not self.hotkey.register(text):
-            self.set_status(f"Không dùng được phím tắt {text} vì app khác đang giữ. "
-                            "Bạn có thể đổi phím trong Cài đặt.")

@@ -1,7 +1,7 @@
 """Hộp thoại dùng chung, nút bấm bằng tiếng Việt."""
-from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QLabel, QLineEdit,
-                               QMessageBox, QVBoxLayout)
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLineEdit, QMessageBox
 
+from app.ui.widgets import Dialog, button, label
 from app.vault import VaultError, VaultLocked
 
 
@@ -13,9 +13,15 @@ def dispose(widget):
 
 def _message(parent, icon, title, text):
     box = QMessageBox(icon, title, text, parent=parent)
-    box.addButton("Đóng", QMessageBox.AcceptRole)
+    _add(box, "Đóng", QMessageBox.AcceptRole, "primary")
     box.exec()
     dispose(box)
+
+
+def _add(box, text, role, variant=None):
+    widget = button(text, variant=variant)
+    box.addButton(widget, role)
+    return widget
 
 
 def info(parent, title, text):
@@ -41,8 +47,8 @@ def attempt(parent, title, action):
 def ask(parent, title, text, yes="Đồng ý", no="Hủy"):
     """Trả về True khi bấm nút đồng ý. Bị đóng vì bất kỳ lý do gì cũng tính là không."""
     box = QMessageBox(QMessageBox.Question, title, text, parent=parent)
-    accept = box.addButton(yes, QMessageBox.AcceptRole)
-    refuse = box.addButton(no, QMessageBox.RejectRole)
+    accept = _add(box, yes, QMessageBox.AcceptRole)
+    refuse = _add(box, no, QMessageBox.RejectRole, "primary")
     box.setDefaultButton(refuse)
     box.setEscapeButton(refuse)
     box.exec()
@@ -54,34 +60,29 @@ def ask(parent, title, text, yes="Đồng ý", no="Hủy"):
 def choose(parent, title, text, options):
     """Trả về số thứ tự lựa chọn, None nếu hủy hoặc bị đóng."""
     box = QMessageBox(QMessageBox.Question, title, text, parent=parent)
-    buttons = [box.addButton(option, QMessageBox.AcceptRole) for option in options]
-    cancel = box.addButton("Hủy", QMessageBox.RejectRole)
+    buttons = [_add(box, option, QMessageBox.AcceptRole) for option in options]
+    cancel = _add(box, "Hủy", QMessageBox.RejectRole, "primary")
     box.setDefaultButton(cancel)
     box.setEscapeButton(cancel)
     box.exec()
     clicked = box.clickedButton()
     dispose(box)
-    return next((i for i, button in enumerate(buttons) if button is clicked), None)
+    return next((i for i, option in enumerate(buttons) if option is clicked), None)
 
 
-def ask_secret(parent, title, label):
+def ask_secret(parent, title, prompt):
     """Hỏi mật khẩu hoặc PIN. Trả về None nếu bị hủy."""
-    dialog = QDialog(parent)
-    dialog.setWindowTitle(title)
+    dialog = Dialog(title, parent, width=420)
     field = QLineEdit()
     field.setEchoMode(QLineEdit.Password)
     buttons = QDialogButtonBox()
-    buttons.addButton("Tiếp tục", QDialogButtonBox.AcceptRole)
-    buttons.addButton("Hủy", QDialogButtonBox.RejectRole)
+    buttons.addButton(button("Tiếp tục", variant="primary"), QDialogButtonBox.AcceptRole)
+    buttons.addButton(button("Hủy"), QDialogButtonBox.RejectRole)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
-    layout = QVBoxLayout(dialog)
-    prompt = QLabel(label)
-    prompt.setWordWrap(True)
-    layout.addWidget(prompt)
-    layout.addWidget(field)
-    layout.addWidget(buttons)
-    dialog.setMinimumWidth(360)
+    dialog.body.addWidget(label(prompt, wrap=True))
+    dialog.body.addWidget(field)
+    dialog.body.addWidget(buttons)
     accepted = dialog.exec() == QDialog.Accepted
     text = field.text()
     field.clear()

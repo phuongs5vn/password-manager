@@ -1,40 +1,27 @@
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QPushButton,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import QHBoxLayout, QTableWidgetItem
 
 from app.ui import dialogs
+from app.ui.widgets import Dialog, account_table, button, card, label
 
 
-class RecycleBinDialog(QDialog):
+class RecycleBinDialog(Dialog):
     def __init__(self, vault, parent=None):
-        super().__init__(parent)
+        super().__init__("Thùng rác", parent)
         self.vault = vault
-        self.setWindowTitle("Thùng rác")
-        self.setFixedSize(500, 350)
-        self.setStyleSheet("background-color: #2d2d2d; color: white; QTableWidget {background-color: #1e1e1e;}")
-        layout = QVBoxLayout(self)
-
-        self.table = QTableWidget()
-        self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels(["ID", "Tên", "Username"])
-        self.table.hideColumn(0)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-
-        self.btn_restore = QPushButton("♻️ Khôi phục")
-        self.btn_restore.setStyleSheet("background-color: #198754; padding: 8px;")
-        self.btn_restore.clicked.connect(self.restore_account)
-        self.btn_delete = QPushButton("❌ Xóa vĩnh viễn")
-        self.btn_delete.setStyleSheet("background-color: #dc3545; padding: 8px;")
-        self.btn_delete.clicked.connect(self.delete_permanently)
-        self.btn_empty = QPushButton("🗑️ Dọn sạch")
-        self.btn_empty.setStyleSheet("background-color: #ffc107; color: black; padding: 8px;")
-        self.btn_empty.clicked.connect(self.empty_bin)
+        self.resize(620, 420)
+        layout = self.body
+        self.table = account_table(("ID", "Tên", "Username"))
+        self.btn_restore = button("Khôi phục", self.restore_account, "primary")
+        self.btn_delete = button("Xóa vĩnh viễn", self.delete_permanently, "danger")
+        self.btn_empty = button("Dọn sạch", self.empty_bin, "danger")
         buttons = QHBoxLayout()
-        for button in (self.btn_restore, self.btn_delete, self.btn_empty):
-            buttons.addWidget(button)
+        buttons.addWidget(self.btn_restore)
+        buttons.addStretch()
+        buttons.addWidget(self.btn_delete)
+        buttons.addWidget(self.btn_empty)
 
-        layout.addWidget(self.table)
+        layout.addWidget(label("Thùng rác", "heading"))
+        layout.addWidget(card(self.table), 1)
         layout.addLayout(buttons)
         self.load_data()
 

@@ -12,7 +12,7 @@ from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
-from app.ui.settings_dialog import SettingsDialog
+from app.ui.settings_page import SettingsPage
 from app.vault import Account, Vault, VaultError
 
 from tests.conftest import PASSWORD, SAMPLE
@@ -85,7 +85,7 @@ def test_recycle_bin(dash, qtbot, messages, broken_disk, button, questions):
 
 
 def test_saving_settings(controller, dash, qtbot, messages, broken_disk):
-    dialog = shown(qtbot, SettingsDialog(controller.session, parent=dash))
+    dialog = shown(qtbot, SettingsPage(controller.session))
     dialog.auto_lock_cb.setChecked(False)
     dialog.theme_combo.setCurrentIndex(1)
     broken_disk()
@@ -98,7 +98,7 @@ def test_saving_settings(controller, dash, qtbot, messages, broken_disk):
 def test_settings_and_theme_are_saved_together_or_not_at_all(controller, dash, qtbot, messages):
     with closing(sqlite3.connect(dash.vault.path)) as conn, conn:
         conn.execute("CREATE TRIGGER t BEFORE INSERT ON prefs BEGIN SELECT RAISE(ABORT, 'hong'); END")
-    dialog = shown(qtbot, SettingsDialog(controller.session, parent=dash))
+    dialog = shown(qtbot, SettingsPage(controller.session))
     dialog.auto_lock_cb.setChecked(False)
     dialog.theme_combo.setCurrentIndex(1)
     dialog.btn_save.click()
@@ -109,7 +109,7 @@ def test_settings_and_theme_are_saved_together_or_not_at_all(controller, dash, q
 
 
 def test_pin_and_master_password(controller, dash, qtbot, messages, broken_disk):
-    settings = shown(qtbot, SettingsDialog(controller.session, parent=dash))
+    settings = shown(qtbot, SettingsPage(controller.session))
     change = shown(qtbot, ChangePasswordDialog(dash.vault, settings))
     change.current.setText(PASSWORD)
     for field in (change.form.first, change.form.second):
@@ -160,7 +160,7 @@ def test_disk_error_while_creating_a_vault(controller, messages, monkeypatch):
 def test_a_finished_backup_is_not_reported_as_failed(controller, dash, qtbot, messages, monkeypatch, tmp_path):
     """File sao lưu đã ghi xong, chỉ có ngày sao lưu là không vào được kho."""
     path = tmp_path / "luu.pmbackup"
-    settings = shown(qtbot, SettingsDialog(controller.session, parent=dash))
+    settings = shown(qtbot, SettingsPage(controller.session))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
 
     def fill(dialog):

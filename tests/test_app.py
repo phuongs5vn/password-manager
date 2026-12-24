@@ -7,7 +7,7 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit
 
 from app import legacy
-from app.ui import dashboard as dashboard_module
+from app.ui import vault_page
 from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog
 from app.ui.data_tab import BackupPasswordDialog
@@ -16,7 +16,7 @@ from app.ui.login import LoginView, WelcomeView
 from app.ui.migration_dialog import MigrationDialog
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
-from app.ui.settings_dialog import SettingsDialog
+from app.ui.settings_page import SettingsPage
 from app.vault import Account
 
 from tests.conftest import PASSWORD, SAMPLE, unlock
@@ -99,21 +99,21 @@ def test_hotkey_types_once_after_three_locks(controller, dash, desktop, qtbot):
 def test_lock_now_button(controller, dash, desktop, qtbot):
     controller.session.set_pin(PASSWORD, "482915")
     dash.toggle_autofill()
-    qtbot.mouseClick(dash.btn_lock, Qt.LeftButton)
-    assert not controller.session.is_open and controller.dashboard is None
+    qtbot.mouseClick(controller.window.btn_lock, Qt.LeftButton)
+    assert not controller.session.is_open and controller.window is None
     assert controller.login.isVisible()
     assert controller.hotkey._api.active == [] and dash.table.rowCount() == 0
     qtbot.wait(60)
     assert desktop.keys == []  # đang đếm giờ tự điền thì cũng hủy
     controller.login.password_input.setText("482915")  # PIN mở lại được như khi tự khóa
     controller.login.process_auth()
-    assert titles(controller.dashboard) == ["Facebook"]
+    assert titles(controller.window.vault_page) == ["Facebook"]
 
 
 def test_lock_now_works_with_auto_lock_off(controller, dash, qtbot):
     dash.vault.set_settings(auto_lock=False)
     controller.session.apply_auto_lock()
-    qtbot.mouseClick(dash.btn_lock, Qt.LeftButton)
+    qtbot.mouseClick(controller.window.btn_lock, Qt.LeftButton)
     assert not controller.session.is_open and controller.login.isVisible()
 
 
@@ -147,7 +147,7 @@ def test_locking_closes_nested_dialogs_and_wipes_the_table(controller, dash, mon
     dash.edit_account()  # chỉ trả về khi mọi hộp thoại đã đóng
     assert len(seen) == 2
     assert dash.table.rowCount() == 0
-    assert controller.dashboard is None and controller.login.isVisible()
+    assert controller.window is None and controller.login.isVisible()
 
 
 def test_message_box_closed_by_lock_counts_as_no(controller, dash, monkeypatch):
@@ -155,33 +155,30 @@ def test_message_box_closed_by_lock_counts_as_no(controller, dash, monkeypatch):
     QTimer.singleShot(50, controller.session.lock)
     dash.delete_account()
     unlock(controller)
-    assert titles(controller.dashboard) == ["Facebook"]
+    assert titles(controller.window.vault_page) == ["Facebook"]
 
 
 def test_busy_hotkey_is_reported(controller, desktop):
     controller.hotkey._api.taken.add((0x6, 0x41))
-    dashboard = unlock(controller)
-    assert "Ctrl+Shift+A" in dashboard.status.text()
+    unlock(controller)
+    assert "Ctrl+Shift+A" in controller.window.status.text()
 
 
 # ------------------------------------------------------------------- cài đặt
 
-def open_settings(monkeypatch, dashboard, change):
-    def fake_exec(dialog):
-        change(dialog)
-        dialog.save_settings()
-        return dialog.result()
-
-    monkeypatch.setattr(SettingsDialog, "exec", fake_exec)
-    dashboard.open_settings()
+def change_settings(controller, change):
+    page = controller.window.settings_page
+    controller.window.show_page(page)
+    change(page)
+    page.save_settings()
 
 
-def test_auto_lock_is_three_minutes_and_applies_at_once(controller, dash, monkeypatch):
+def test_auto_lock_is_three_minutes_and_applies_at_once(controller, dash):
     timer = controller.session.inactivity_timer
     assert timer.interval() == 180_000 and timer.isActive()
-    open_settings(monkeypatch, dash, lambda d: d.auto_lock_cb.setChecked(False))
+    change_settings(controller, lambda d: d.auto_lock_cb.setChecked(False))
     assert not timer.isActive()
-    open_settings(monkeypatch, dash, lambda d: d.auto_lock_cb.setChecked(True))
+    change_settings(controller, lambda d: d.auto_lock_cb.setChecked(True))
     assert timer.isActive()
 
 
@@ -191,10 +188,10 @@ def test_auto_lock_fires(controller, dash, qtbot):
     assert controller.login.isVisible()
 
 
-def test_delay_shows_on_the_button(dash, monkeypatch):
+def test_delay_shows_on_the_button(controller, dash):
     assert dash.btn_autofill.text() == "Tự điền (3 giây)"
     for index, seconds in enumerate((1, 2, 3)):
-        open_settings(monkeypatch, dash, lambda d: d.delay_combo.setCurrentIndex(index))
+        change_settings(controller, lambda d: d.delay_combo.setCurrentIndex(index))
         assert dash.btn_autofill.text() == f"Tự điền ({seconds} giây)"
 
 
@@ -206,11 +203,11 @@ def test_pressing_the_button_again_cancels(controller, dash, desktop, qtbot):
     assert desktop.keys == [] and dash.btn_autofill.text() == "Tự điền (3 giây)"
 
 
-def test_changing_hotkey(controller, dash, monkeypatch, messages):
-    open_settings(monkeypatch, dash, lambda d: d.hotkey_input.setKeySequence(QKeySequence("Ctrl+Alt+P")))
+def test_changing_hotkey(controller, dash, messages):
+    change_settings(controller, lambda d: d.hotkey_input.setKeySequence(QKeySequence("Ctrl+Alt+P")))
     assert controller.hotkey._api.active == [(0x3, 0x50)]
     controller.hotkey._api.taken.add((0x3, 0x51))
-    open_settings(monkeypatch, dash, lambda d: d.hotkey_input.setKeySequence(QKeySequence("Ctrl+Alt+Q")))
+    change_settings(controller, lambda d: d.hotkey_input.setKeySequence(QKeySequence("Ctrl+Alt+Q")))
     assert "Ctrl+Alt+Q" in messages[-1][1]
     assert controller.hotkey._api.active == [(0x3, 0x50)]
 
@@ -282,7 +279,7 @@ def test_locking_with_a_busy_clipboard_retries(controller, dash, clip, monkeypat
 
 def test_open_website_adds_scheme(dash, monkeypatch):
     opened = []
-    monkeypatch.setattr(dashboard_module.webbrowser, "open", opened.append)
+    monkeypatch.setattr(vault_page.webbrowser, "open", opened.append)
     account = dash.vault.accounts()[0]
     account.url = "example.com"
     dash.vault.save(account)
@@ -346,7 +343,7 @@ def test_change_password_dialog(controller, dash, qtbot, messages):
 # ------------------------------------------------------------------------- PIN
 
 def test_pin_through_the_screens(controller, dash, qtbot, messages):
-    settings = SettingsDialog(controller.session)
+    settings = SettingsPage(controller.session)
     qtbot.addWidget(settings)
     assert not settings.btn_remove_pin.isEnabled()
     messages.secrets = ["sai mat khau roi"]
@@ -400,7 +397,7 @@ def test_migration_through_the_screens(controller, tmp_path, monkeypatch, messag
     monkeypatch.setattr(MigrationDialog, "exec", fill)
     welcome.migrate(welcome.legacy_path)
     assert "2 tài khoản, cùng 1 mục" in messages[-1][1] and "không cần" in messages[-1][1]
-    assert titles(controller.dashboard) == ["Facebook", "Ngân hàng Mẫu"]
+    assert titles(controller.window.vault_page) == ["Facebook", "Ngân hàng Mẫu"]
     assert legacy.fingerprint(old.path) == old.before
 
 
@@ -408,7 +405,7 @@ def test_migration_through_the_screens(controller, tmp_path, monkeypatch, messag
 
 @pytest.fixture
 def data_tab(controller, dash, qtbot, monkeypatch, tmp_path):
-    settings = SettingsDialog(controller.session)
+    settings = SettingsPage(controller.session)
     qtbot.addWidget(settings)
     settings.data_tab.chosen = str(tmp_path / "file.pmbackup")
     for name in ("getSaveFileName", "getOpenFileName"):

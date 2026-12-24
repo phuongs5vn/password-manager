@@ -9,7 +9,7 @@ import pytest
 from app import autofill, crypto, paths
 from app.autofill import Autofill, GlobalHotkey, SecretClipboard, Window
 from app.session import Session
-from app.ui import dialogs
+from app.ui import dialogs, theme
 from app.ui.controller import AppController
 from app.ui.login import WelcomeView
 from app.vault import Account
@@ -39,6 +39,11 @@ def isolated(tmp_path, monkeypatch):
     # Mức thấp nhất app chấp nhận, để test chạy nhanh
     monkeypatch.setattr(crypto, "KDF", {"memory_kib": 19 * 1024, "iterations": 1, "lanes": 1})
     return tmp_path
+
+
+@pytest.fixture(scope="session", autouse=True)
+def themed(qapp):
+    theme.setup("dark")
 
 
 class FakeHotkeys:
@@ -148,7 +153,7 @@ def controller(qtbot, qapp, desktop, clip, messages):
     app.shutdown()
     qapp.removeEventFilter(app._activity)
     session.inactivity_timer.stop()
-    for window in (app.login, app.dashboard):
+    for window in (app.login, app.window):
         if window is not None:
             window.close()
 
@@ -163,13 +168,14 @@ def unlock(controller):
     else:
         login.password_input.setText(PASSWORD)
         login.process_auth()
-    return controller.dashboard
+    return controller.window.vault_page
 
 
 @pytest.fixture
 def dash(controller):
-    dashboard = unlock(controller)
-    dashboard.vault.save(SAMPLE)
-    dashboard.load_data()
-    dashboard.table.setCurrentCell(0, 1)
-    return dashboard
+    """Trang Kho đang mở, có sẵn một tài khoản mẫu đang được chọn."""
+    page = unlock(controller)
+    page.vault.save(SAMPLE)
+    page.load_data()
+    page.table.setCurrentCell(0, 1)
+    return page

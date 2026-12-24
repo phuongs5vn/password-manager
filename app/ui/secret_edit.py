@@ -13,6 +13,7 @@ class SecretLineEdit(QLineEdit):
     def __init__(self, copy_secret, text="", parent=None):
         super().__init__(text, parent)
         self._copy_secret = copy_secret
+        self.setProperty("role", "secret")
 
     def copy_selection(self, cut=False):
         # Đang che thì không cho chép, giống ô mật khẩu bình thường của Qt

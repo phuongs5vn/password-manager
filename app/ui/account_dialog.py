@@ -1,12 +1,11 @@
 from dataclasses import replace
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit
 
 from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
 from app.ui.secret_edit import SecretLineEdit
-from app.ui.theme import button_style
+from app.ui.widgets import Dialog, Dropdown, button, label
 from app.vault import Account
 
 # Kho lưu tên gốc bên trái, giao diện hiện tên bên phải
@@ -18,16 +17,14 @@ def category_label(category):
     return CATEGORIES.get(category, category)
 
 
-class AccountDialog(QDialog):
+class AccountDialog(Dialog):
     def __init__(self, vault, copy_secret, account=None, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Sửa tài khoản" if account else "Thêm tài khoản")
-        self.setFixedWidth(380)
-        self.setStyleSheet("background-color: #2d2d2d; color: white; QLineEdit {background: #1e1e1e; padding:5px;}")
+        super().__init__("Sửa tài khoản" if account else "Thêm tài khoản", parent)
         self.vault = vault
         self.copy_secret = copy_secret
         self.original = account or Account(category="Social")
-        layout = QVBoxLayout(self)
+        layout = self.body
+        layout.setSpacing(6)
 
         self.title_input = QLineEdit(self.original.title)
         self.title_input.setPlaceholderText("Tên trang web hoặc ứng dụng")
@@ -37,35 +34,31 @@ class AccountDialog(QDialog):
         self.username_input.setPlaceholderText("Tên đăng nhập hoặc email")
         self.password_input = SecretLineEdit(copy_secret, self.original.password)
         self.password_input.setEchoMode(QLineEdit.Password)
-        self.btn_gen = QPushButton("Sinh")
-        self.btn_gen.setStyleSheet(button_style("#444444"))
-        self.btn_gen.clicked.connect(self.open_generator)
+        self.btn_gen = button("Sinh", self.open_generator)
         pass_layout = QHBoxLayout()
         pass_layout.addWidget(self.password_input)
         pass_layout.addWidget(self.btn_gen)
 
-        self.category_input = QComboBox()
-        for value, label in CATEGORIES.items():
-            self.category_input.addItem(label, value)
+        self.category_input = Dropdown((text, value) for value, text in CATEGORIES.items())
         if self.original.category not in CATEGORIES:
             # Danh mục lạ (ví dụ nhập từ file) phải giữ nguyên, không đổi ngầm sang mục đầu
             self.category_input.addItem(self.original.category or "(Chưa chọn)", self.original.category)
-        self.category_input.setCurrentIndex(self.category_input.findData(self.original.category))
+        self.category_input.choose(self.original.category)
 
         self.note_input = QLineEdit(self.original.note)
         self.note_input.setPlaceholderText("Ghi chú")
         self.fav_checkbox = QCheckBox("Đánh dấu yêu thích")
         self.fav_checkbox.setChecked(self.original.is_favorite)
-        self.btn_save = QPushButton("Lưu tài khoản")
-        self.btn_save.setStyleSheet("background-color: #0d6efd; padding: 8px;")
-        self.btn_save.clicked.connect(self.save_data)
+        self.btn_save = button("Lưu tài khoản", self.save_data, "primary")
+        self.btn_save.setDefault(True)
 
-        for label, field in (("Tên:", self.title_input), ("Địa chỉ web:", self.url_input),
-                             ("Username:", self.username_input), ("Mật khẩu:", pass_layout),
-                             ("Danh mục:", self.category_input), ("Ghi chú:", self.note_input)):
-            layout.addWidget(QLabel(label))
+        for text, field in (("Tên", self.title_input), ("Địa chỉ web", self.url_input),
+                             ("Username", self.username_input), ("Mật khẩu", pass_layout),
+                             ("Danh mục", self.category_input), ("Ghi chú", self.note_input)):
+            layout.addWidget(label(text, "muted"))
             (layout.addLayout if field is pass_layout else layout.addWidget)(field)
         layout.addWidget(self.fav_checkbox)
+        layout.addSpacing(8)
         layout.addWidget(self.btn_save)
 
     def open_generator(self):

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFileDialog
 from app import backup, crypto
 from app.backup import BackupError, NeedPassword
 from app.ui import dialogs
-from app.ui.settings_dialog import SettingsDialog
+from app.ui.settings_page import SettingsPage
 from app.vault import Account, Vault, VaultError
 
 from tests.conftest import PASSWORD
@@ -202,7 +202,7 @@ def test_import_says_how_many_duplicates_differ(controller, dash, qtbot, monkeyp
     accounts = sorted(dash.vault.accounts(), key=lambda a: a.title)
     path.write_text(json.dumps([{**a.to_dict(), **change} for a, change in zip(accounts, changes)]),
                     encoding="utf-8")
-    settings = SettingsDialog(controller.session)
+    settings = SettingsPage(controller.session)
     qtbot.addWidget(settings)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
     asked = []
@@ -219,7 +219,7 @@ def test_a_copy_equal_to_any_existing_one_does_not_count_as_different(controller
     dash.vault.save(replace(account, id="", password="bản thứ hai"))
     path = tmp_path / "nhap.json"
     path.write_text(json.dumps([account.to_dict()]), encoding="utf-8")
-    settings = SettingsDialog(controller.session)
+    settings = SettingsPage(controller.session)
     qtbot.addWidget(settings)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
     asked = []

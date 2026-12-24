@@ -5,8 +5,8 @@ from PySide6.QtWidgets import QApplication
 from app.autofill import Autofill, GlobalHotkey, SecretClipboard
 from app.session import ActivityFilter, Session
 from app.ui import dialogs
-from app.ui.dashboard import DashboardView
 from app.ui.login import LoginView, WelcomeView
+from app.ui.main_window import MainWindow
 
 
 class AppController(QObject):
@@ -17,7 +17,7 @@ class AppController(QObject):
         self.hotkey = hotkey or GlobalHotkey()
         self.clipboard = clipboard or SecretClipboard()
         self.login = None
-        self.dashboard = None
+        self.window = None
         self._notice = ""
 
         self.session.unlocked.connect(self._on_unlocked)
@@ -33,18 +33,21 @@ class AppController(QObject):
     def start(self):
         self._show_login()
 
-    def _show_login(self, minimized=False):
+    def _show_login(self, geometry=None, minimized=False):
         # Có file kho thì chỉ mời mở khóa, kể cả khi file hỏng: không bao giờ tạo đè lên
         view = LoginView if self.session.vault.exists() else WelcomeView
         self.login = view(self.session, self._notice)
         self._notice = ""
+        if geometry is not None:
+            self.login.restoreGeometry(geometry)
         self.login.showMinimized() if minimized else self.login.show()
 
     def _on_unlocked(self):
-        self.dashboard = DashboardView(self.session, self.autofill, self.clipboard, self.hotkey)
-        self.dashboard.register_hotkey()
-        self.dashboard.warn_about_damage()
-        self.dashboard.show()
+        self.window = MainWindow(self.session, self.autofill, self.clipboard, self.hotkey)
+        self.window.register_hotkey()
+        self.window.warn_about_damage()
+        self.window.restoreGeometry(self.login.saveGeometry())  # hiện đúng chỗ màn hình khóa vừa đứng
+        self.window.show()
         self.login.close()
         self.login.deleteLater()
         self.login = None
@@ -53,22 +56,22 @@ class AppController(QObject):
         # Dừng gõ trước tiên. cancel() trả về rồi thì không còn phím nào được gõ nữa.
         self.autofill.cancel()
         self.hotkey.unregister()
-        dashboard, self.dashboard = self.dashboard, None
-        dashboard.wipe()
+        window, self.window = self.window, None
+        window.wipe()
         self.clipboard.clear_if_ours()  # clipboard đang bận thì nó tự hẹn giờ thử lại
         dialogs.close_all()
         # Đang thu nhỏ nghĩa là người dùng ở app khác, đừng nhảy ra cướp con trỏ của họ
-        self._show_login(minimized=dashboard.isMinimized())
-        dashboard.close()
-        dashboard.deleteLater()
+        self._show_login(window.saveGeometry(), minimized=window.isMinimized())
+        window.close()
+        window.deleteLater()
 
     def _on_hotkey(self):
         if self.session.is_open:
-            self.dashboard.autofill_from_hotkey()
+            self.window.autofill_from_hotkey()
 
     def _on_autofill_finished(self, outcome):
         if self.session.is_open:
-            self.dashboard.set_status(outcome.value, alert=True)
+            self.window.say(outcome.value, alert=True)
         elif self.login is not None:
             self.login.notice.setText(outcome.value)
         else:

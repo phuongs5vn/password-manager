@@ -3,14 +3,14 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from app.session import Session, hold_vault
-from app.ui import dialogs
+from app.ui import dialogs, theme
 from app.ui.controller import AppController
-from app.ui.theme import stylesheet
 
 
 def main():
     app = QApplication(sys.argv)
     session = Session()
+    theme.setup(session.vault.get_pref("theme"))
     try:
         lock = hold_vault(session.vault.path)
     except OSError as error:
@@ -21,7 +21,6 @@ def main():
                                             "có thể nó đang thu nhỏ ở thanh taskbar.")
         return 1
     app.setQuitOnLastWindowClosed(True)
-    app.setStyleSheet(stylesheet(session.vault.get_pref("theme")))
     controller = AppController(session)
     controller.start()
     code = app.exec()
