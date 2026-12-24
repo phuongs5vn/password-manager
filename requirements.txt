@@ -6,3 +6,4 @@ bcrypt==5.1.0
 keyboard==0.13.5
 pyperclip==1.11.0
 uiautomation==2.0.29
+zxcvbn==4.5.0

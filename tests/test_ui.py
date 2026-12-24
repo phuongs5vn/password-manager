@@ -274,6 +274,13 @@ def test_hotkey_is_released_only_while_editing_it(controller, window):
     assert len(controller.hotkey._api.active) == 1
 
 
+def test_navigation_fits_at_the_smallest_size(window):
+    window.show()
+    window.resize(10, 10)
+    QApplication.processEvents()
+    assert window.width() <= SMALL[0] and list(_clipped(window)) == []
+
+
 def test_the_window_stays_where_it_was_after_locking(controller, window):
     window.setGeometry(20, 30, 760, 560)
     controller.session.lock()

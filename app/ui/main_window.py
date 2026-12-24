@@ -3,6 +3,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
+from app.health import Checker
+from app.ui.health_page import HealthPage
 from app.ui.login import MINIMUM_SIZE, WINDOW_SIZE
 from app.ui.map_page import MapPage
 from app.ui.settings_page import SettingsPage
@@ -23,6 +25,8 @@ class MainWindow(QWidget):
         self.status = label("", "soft", wrap=True)
         self.vault_page = VaultPage(session, autofill, clipboard, self.say)
         self.map_page = MapPage(session, lambda account_id: self.vault_page.open_editor(account_id, links=True))
+        self.checker = Checker()
+        self.health_page = HealthPage(session, self.checker, self.vault_page.open_editor)
         self.settings_page = SettingsPage(session, self.hotkey_free, self.say)
         self.settings_page.saved.connect(self._settings_saved)
         self.settings_page.data_changed.connect(self.vault_page.load_data)
@@ -51,18 +55,21 @@ class MainWindow(QWidget):
         layout.addWidget(self.stack, 1)
         layout.addWidget(self.status)
         self.status.hide()
+        # Đủ rộng cho cả hàng nút trên cùng
+        self.setMinimumWidth(max(MINIMUM_SIZE[0], self.minimumSizeHint().width()))
 
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self._go_to_search)
         self.show_page(self.vault_page)
         self.vault_page.table.setFocus()
 
     def _pages(self):
-        return ("Kho", self.vault_page), ("Bản đồ", self.map_page), ("Cài đặt", self.settings_page)
+        return (("Kho", self.vault_page), ("Bản đồ", self.map_page), ("Sức khỏe", self.health_page),
+                ("Cài đặt", self.settings_page))
 
     def show_page(self, page):
         if page is self.settings_page:
             page.load_values()  # bỏ những thay đổi chưa lưu ở lần xem trước
-        elif page is self.map_page:
+        elif page in (self.map_page, self.health_page):
             page.load()
         self.stack.setCurrentWidget(page)
         self.nav.select(self.nav.buttons[self.stack.currentIndex()])
@@ -81,6 +88,7 @@ class MainWindow(QWidget):
         """Bỏ mọi nội dung đang hiện, gọi khi khóa app."""
         self.vault_page.wipe()
         self.map_page.wipe()
+        self.health_page.wipe()
         self.status.clear()
 
     def show_opening_notes(self):

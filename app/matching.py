@@ -108,10 +108,14 @@ def is_browser_ui(field, program):
 
 # --------------------------------------------------------------------- tiêu đề
 
-def _words(text):
+def plain_text(text):
+    """Chữ thường, không dấu."""
     plain = unicodedata.normalize("NFD", text.casefold().replace("đ", "d"))
-    plain = "".join(char for char in plain if not unicodedata.combining(char))
-    return {word for word in re.split(r"[\W_]+", plain) if len(word) >= MIN_WORD}
+    return "".join(char for char in plain if not unicodedata.combining(char))
+
+
+def _words(text):
+    return {word for word in re.split(r"[\W_]+", plain_text(text)) if len(word) >= MIN_WORD}
 
 
 def _main_part(url):
