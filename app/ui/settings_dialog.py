@@ -1,4 +1,3 @@
-from PySide6.QtCore import Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QKeySequenceEdit, QLabel,
                                QPushButton, QTabWidget, QVBoxLayout, QWidget)
@@ -6,14 +5,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QKeyS
 from app.autofill import parse_hotkey
 from app.session import MIN_PIN_LENGTH, valid_pin
 from app.ui import dialogs
+from app.ui.data_tab import DataTab
 from app.ui.password_form import ChangePasswordDialog
 from app.vault import VaultError
 
 
 class SettingsDialog(QDialog):
-    export_requested = Signal()
-    import_requested = Signal()
-
     def __init__(self, session, hotkey_free=lambda text: True, parent=None):
         """hotkey_free(text) cho biết phím tắt có đang bị app khác giữ không."""
         super().__init__(parent)
@@ -28,7 +25,9 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._appearance_tab(), "Giao diện")
         tabs.addTab(self._autofill_tab(), "Tự điền")
         tabs.addTab(self._security_tab(), "Bảo mật")
-        tabs.addTab(self._data_tab(), "Dữ liệu")
+        self.data_tab = DataTab(session)
+        self.data_tab.settings_imported.connect(self.load_values)
+        tabs.addTab(self.data_tab, "Dữ liệu")
         tabs.addTab(self._about_tab(), "Giới thiệu")
         self.btn_save = QPushButton("Lưu cài đặt")
         self.btn_save.setStyleSheet("background-color: #0d6efd; padding: 10px; font-weight: bold;")
@@ -36,6 +35,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
         layout.addWidget(self.btn_save)
+        self.load_values()
 
     def _appearance_tab(self):
         tab = QWidget()
@@ -43,7 +43,6 @@ class SettingsDialog(QDialog):
         self.theme_combo = QComboBox()
         self.theme_combo.addItem("Tối", "dark")
         self.theme_combo.addItem("Sáng", "light")
-        self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(self.vault.get_pref("theme"))))
         layout.addRow("Màu nền:", self.theme_combo)
         return tab
 
@@ -53,11 +52,9 @@ class SettingsDialog(QDialog):
         self.delay_combo = QComboBox()
         for seconds in (1, 2, 3):
             self.delay_combo.addItem(f"{seconds} giây", seconds)
-        self.delay_combo.setCurrentIndex(self.delay_combo.findData(self.vault.setting("autofill_delay")))
-        self.hotkey_input = QKeySequenceEdit(QKeySequence(self.vault.setting("hotkey")))
+        self.hotkey_input = QKeySequenceEdit()
         self.hotkey_input.setMaximumSequenceLength(1)
         self.human_typing_cb = QCheckBox("Gõ chậm và ngắt quãng như người thật")
-        self.human_typing_cb.setChecked(self.vault.setting("human_typing"))
         layout.addRow("Chờ trước khi điền:", self.delay_combo)
         layout.addRow("Phím tắt:", self.hotkey_input)
         layout.addRow(self.human_typing_cb)
@@ -79,23 +76,18 @@ class SettingsDialog(QDialog):
         self.update_pin_buttons()
         self.auto_lock_cb = QCheckBox("Tự khóa sau 3 phút không thao tác")
         self.auto_lock_cb.setStyleSheet("margin-top: 15px; font-weight: bold;")
-        self.auto_lock_cb.setChecked(self.vault.setting("auto_lock"))
         for widget in (self.btn_password, self.btn_set_pin, self.btn_remove_pin, note, self.auto_lock_cb):
             layout.addWidget(widget)
         layout.addStretch()
         return tab
 
-    def _data_tab(self):
-        tab = QWidget()
-        layout = QVBoxLayout(tab)
-        self.btn_export = QPushButton("📤 Xuất dữ liệu (JSON)")
-        self.btn_export.clicked.connect(self.export_requested)
-        self.btn_import = QPushButton("📥 Nhập dữ liệu (JSON)")
-        self.btn_import.clicked.connect(self.import_requested)
-        layout.addWidget(self.btn_export)
-        layout.addWidget(self.btn_import)
-        layout.addStretch()
-        return tab
+    def load_values(self):
+        """Đưa cài đặt trong kho lên màn hình. Gọi lại sau khi khôi phục bản sao lưu."""
+        self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(self.vault.get_pref("theme"))))
+        self.delay_combo.setCurrentIndex(self.delay_combo.findData(self.vault.setting("autofill_delay")))
+        self.hotkey_input.setKeySequence(QKeySequence(self.vault.setting("hotkey")))
+        self.human_typing_cb.setChecked(self.vault.setting("human_typing"))
+        self.auto_lock_cb.setChecked(self.vault.setting("auto_lock"))
 
     def _about_tab(self):
         tab = QWidget()

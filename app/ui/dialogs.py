@@ -39,6 +39,19 @@ def ask(parent, title, text, yes="Đồng ý", no="Hủy"):
     return chosen
 
 
+def choose(parent, title, text, options):
+    """Trả về số thứ tự lựa chọn, None nếu hủy hoặc bị đóng."""
+    box = QMessageBox(QMessageBox.Question, title, text, parent=parent)
+    buttons = [box.addButton(option, QMessageBox.AcceptRole) for option in options]
+    cancel = box.addButton("Hủy", QMessageBox.RejectRole)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    clicked = box.clickedButton()
+    dispose(box)
+    return next((i for i, button in enumerate(buttons) if button is clicked), None)
+
+
 def ask_secret(parent, title, label):
     """Hỏi mật khẩu hoặc PIN. Trả về None nếu bị hủy."""
     dialog = QDialog(parent)

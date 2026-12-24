@@ -172,3 +172,24 @@ def migrate(path, secret, new_password, destination=None):
         raise LegacyError("Không đọc được file kho cũ.") from error
     data.settings["legacy_file"] = {"path": str(path), "sha256": before}
     return Vault.create(destination, new_password, data.accounts, data.settings, data.prefs)
+
+
+def old_file(vault):
+    """Đường dẫn file cũ đã chuyển, None nếu không có hoặc đã bị xóa hay dời đi."""
+    info = vault.setting("legacy_file")
+    path = Path(info["path"]) if info else None
+    return path if path and path.is_file() else None
+
+
+def delete_old_file(vault):
+    """Xóa file cũ theo yêu cầu của người dùng, chỉ khi nó đúng là file đã chuyển và chưa đổi."""
+    path = old_file(vault)
+    if path is None:
+        raise LegacyError("Không còn file kho cũ ở chỗ cũ.")
+    if not vault.setting("last_backup_at"):
+        raise LegacyError("Hãy tạo một bản sao lưu mã hóa trước khi xóa file cũ.")
+    if fingerprint(path) != vault.setting("legacy_file")["sha256"]:
+        raise LegacyError("File cũ đã thay đổi sau khi chuyển, có thể có dữ liệu mới trong đó. "
+                          "App không xóa file này.")
+    path.unlink()
+    vault.set_settings(legacy_file=None)

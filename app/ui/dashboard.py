@@ -1,16 +1,14 @@
 import webbrowser
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMenu, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QMenu, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from app import backup
 from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog, category_label
 from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.settings_dialog import SettingsDialog
-from app.vault import VaultLocked
 
 
 class DashboardView(QWidget):
@@ -229,11 +227,10 @@ class DashboardView(QWidget):
     def open_settings(self):
         # Nhả phím tắt khi mở Cài đặt, nếu không thì bấm phím đó trong ô đổi phím sẽ chạy tự điền
         self.hotkey.unregister()
-        dialog = SettingsDialog(self.session, self._hotkey_free, self)
-        dialog.export_requested.connect(self.export_data)
-        dialog.import_requested.connect(self.import_data)
-        dialogs.run(dialog)
+        dialogs.run(SettingsDialog(self.session, self._hotkey_free, self))
         if self.session.is_open:
+            self.session.apply_auto_lock()
+            self.load_data()  # có thể vừa nhập thêm tài khoản
             self.register_hotkey()
             self.update_autofill_button()
 
@@ -252,35 +249,3 @@ class DashboardView(QWidget):
         if not self.hotkey.register(text):
             self.set_status(f"Không dùng được phím tắt {text} vì app khác đang giữ. "
                             "Bạn có thể đổi phím trong Cài đặt.")
-
-    # ------------------------------------------------------------- dữ liệu
-
-    def export_data(self):
-        file_path, _ = QFileDialog.getSaveFileName(self, "Xuất dữ liệu", "Vault_Export.json",
-                                                   "File JSON (*.json)")
-        if not file_path:
-            return
-        try:
-            count = backup.export_json(self.vault, file_path)
-        except VaultLocked:
-            return
-        except Exception as error:
-            dialogs.warn(self, "Không xuất được", f"Đã xảy ra lỗi khi xuất file:\n{error}")
-            return
-        dialogs.warn(self, "Đã xuất dữ liệu",
-                     f"Đã xuất {count} tài khoản.\n\nFile JSON này chứa mật khẩu chưa được mã hóa. "
-                     "Hãy xóa nó ngay sau khi dùng xong.")
-
-    def import_data(self):
-        file_path, _ = QFileDialog.getOpenFileName(self, "Nhập dữ liệu", "", "File JSON (*.json)")
-        if not file_path:
-            return
-        try:
-            count = backup.import_json(self.vault, file_path)
-        except VaultLocked:
-            return
-        except Exception as error:
-            dialogs.warn(self, "Không nhập được", f"File không hợp lệ hoặc lỗi khi nhập:\n{error}")
-            return
-        self.load_data()
-        dialogs.info(self, "Đã nhập", f"Đã nhập {count} tài khoản.")

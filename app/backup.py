@@ -1,28 +1,160 @@
-"""Xuất và nhập dữ liệu."""
+"""Sao lưu mã hóa (.pmbackup), xuất JSON thường, và nhập lại cả hai."""
+import base64
 import json
+import os
+from collections import namedtuple
+from pathlib import Path
 
-from app.vault import Account
+from app import crypto
+from app.vault import DEFAULT_SETTINGS, Account, VaultError, password_problem
+
+BACKUP_FORMAT = "password-manager-backup"
+JSON_FORMAT = "password-manager-json"
+VERSION = 1
+AAD = b"pm2|backup"
+
+TEXT_FIELDS = ("title", "username", "password", "url", "note", "category", "created_at",
+               "password_changed_at")
+FLAG_FIELDS = ("is_favorite", "is_deleted")
+
+Imported = namedtuple("Imported", "accounts settings")
 
 
-def export_json(vault, file_path):
-    accounts = vault.accounts()
-    with open(file_path, "w", encoding="utf-8") as file:
-        json.dump([{name: getattr(a, name) for name in
-                    ("title", "username", "password", "category", "note")} for a in accounts],
-                  file, indent=4, ensure_ascii=False)
+class BackupError(VaultError):
+    pass
+
+
+class NeedPassword(BackupError):
+    def __init__(self):
+        super().__init__("File này cần mật khẩu sao lưu.")
+
+
+# ------------------------------------------------------------------------ ghi
+
+def _write(vault, path, content, check=None):
+    """Ghi ra file tạm, kiểm tra, rồi mới thay vào chỗ. Lỗi giữa chừng không làm hỏng bản cũ."""
+    path = Path(path)
+    legacy_file = vault.setting("legacy_file")
+    protected = [vault.path] + ([Path(legacy_file["path"])] if legacy_file else [])
+    if path.resolve() in [p.resolve() for p in protected]:
+        raise BackupError("Không thể ghi đè lên file kho.")
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
+        if check:
+            check(temp)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def write_backup(vault, path, password):
+    """Sao lưu mọi tài khoản, kể cả thùng rác, và cài đặt. Trả về số tài khoản."""
+    problem = password_problem(password)
+    if problem:
+        raise BackupError(problem)
+    accounts = vault.all_accounts()
+    settings = {k: v for k, v in vault.settings().items() if k in DEFAULT_SETTINGS}
+    records = [{"kind": "account", "id": a.id, "data": a.to_dict()} for a in accounts]
+    records.append({"kind": "settings", "data": settings})
+    salt = crypto.random_salt()
+    key = crypto.derive_key(password, salt, crypto.KDF)
+    data = crypto.seal(key, json.dumps({"records": records}, ensure_ascii=False).encode("utf-8"), AAD)
+    content = {"format": BACKUP_FORMAT, "version": VERSION, "kdf": crypto.KDF,
+               "salt": base64.b64encode(salt).decode(), "data": base64.b64encode(data).decode()}
+
+    def check(temp):
+        if read_file(temp, password) != Imported(accounts, settings):
+            raise BackupError("Bản sao lưu vừa ghi không khớp với kho.")
+
+    _write(vault, path, content, check)
     return len(accounts)
 
 
-def import_json(vault, file_path):
-    with open(file_path, "r", encoding="utf-8") as file:
-        data = json.load(file)
-    if not isinstance(data, list):
-        raise ValueError("Dữ liệu JSON phải là một danh sách tài khoản.")
-    accounts = []
-    for item in data:
-        if not isinstance(item, dict) or not isinstance(item.get("password"), str):
-            raise ValueError("Mỗi tài khoản phải có mật khẩu dạng văn bản.")
-        accounts.append(Account(**{name: item.get(name) or "" for name in
-                                   ("title", "username", "password", "category", "note")}))
+def export_json(vault, path):
+    """Xuất mọi trường của các tài khoản đang dùng, KHÔNG mã hóa. Trả về số tài khoản."""
+    accounts = vault.accounts()
+    _write(vault, path, {"format": JSON_FORMAT, "version": VERSION,
+                         "accounts": [a.to_dict() for a in accounts]})
+    return len(accounts)
+
+
+# ------------------------------------------------------------------------ đọc
+
+def read_file(path, password=None):
+    """Đọc và kiểm tra hết file, chưa ghi gì vào kho. Lỗi chỉ nêu số thứ tự, không nêu nội dung."""
+    try:
+        content = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except OSError as error:
+        raise BackupError("Không đọc được file.") from error
+    except (ValueError, RecursionError):
+        raise BackupError("File này không phải JSON hợp lệ.") from None
+    if isinstance(content, list):  # JSON của bản cũ, chỉ có 5 trường
+        return Imported(_accounts(content), {})
+    kind = content.get("format") if isinstance(content, dict) else None
+    if kind not in (BACKUP_FORMAT, JSON_FORMAT):
+        raise BackupError("File này không phải bản sao lưu hay file xuất của app.")
+    if content.get("version") != VERSION:
+        raise BackupError("File này do phiên bản khác của app tạo ra.")
+    if kind == JSON_FORMAT:
+        return Imported(_accounts(content.get("accounts")), {})
+    if password is None:
+        raise NeedPassword
+    return _read_backup(content, password)
+
+
+def _read_backup(content, password):
+    try:
+        key = crypto.derive_key(password, base64.b64decode(content["salt"], validate=True), content["kdf"])
+        data = crypto.open_sealed(key, base64.b64decode(content["data"], validate=True), AAD)
+    except crypto.InvalidTag:
+        raise BackupError("Sai mật khẩu sao lưu, hoặc file đã bị sửa.") from None
+    except (KeyError, TypeError, ValueError):
+        raise BackupError("Bản sao lưu bị hỏng.") from None
+    records = json.loads(data)["records"]
+    accounts = _accounts([{**r["data"], "id": r["id"]} for r in records if r["kind"] == "account"])
+    settings = next((r["data"] for r in records if r["kind"] == "settings"), {})
+    return Imported(accounts, {k: v for k, v in settings.items() if k in DEFAULT_SETTINGS})
+
+
+def _accounts(items):
+    if not isinstance(items, list):
+        raise BackupError("File thiếu danh sách tài khoản.")
+    return [_account(item, number) for number, item in enumerate(items, 1)]
+
+
+def _account(item, number):
+    if not isinstance(item, dict) or not isinstance(item.get("password"), str):
+        raise BackupError(f"Tài khoản thứ {number} trong file thiếu mật khẩu.")
+    values = {}
+    for name in TEXT_FIELDS:
+        value = item.get(name)
+        if value is not None and not isinstance(value, str):
+            raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
+        values[name] = value or ""
+    for name in FLAG_FIELDS:
+        value = item.get(name, False)
+        if value not in (True, False, None):
+            raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
+        values[name] = bool(value)
+    account_id = item.get("id")
+    return Account(id=account_id if isinstance(account_id, str) else "", **values)
+
+
+# ----------------------------------------------------------------------- nhập
+
+def count_duplicates(vault, accounts):
+    """Số tài khoản trùng cả tên, username và địa chỉ web với kho, tính cả thùng rác."""
+    existing = {a.identity for a in vault.all_accounts()}
+    return sum(a.identity in existing for a in accounts)
+
+
+def apply_import(vault, imported, keep_duplicates):
+    """Ghi tất cả trong một transaction. Không bao giờ sửa tài khoản đang có. Trả về số đã thêm."""
+    current = vault.all_accounts()
+    existing = {a.identity for a in current}
+    accounts = [a for a in imported.accounts if keep_duplicates or a.identity not in existing]
     vault.add_many(accounts)
+    if imported.settings and not current:
+        vault.set_settings(**imported.settings)  # chỉ khi khôi phục sang kho trống
     return len(accounts)

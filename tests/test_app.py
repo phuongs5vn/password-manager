@@ -10,6 +10,7 @@ from app import legacy
 from app.ui import dashboard as dashboard_module
 from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog
+from app.ui.data_tab import BackupPasswordDialog
 from app.ui.login import LoginView, WelcomeView
 from app.ui.migration_dialog import MigrationDialog
 from app.ui.password_form import ChangePasswordDialog
@@ -347,3 +348,84 @@ def test_migration_through_the_screens(controller, tmp_path, monkeypatch, messag
     assert "2 tài khoản, cùng 1 mục" in messages[-1][1] and "không cần" in messages[-1][1]
     assert titles(controller.dashboard) == ["Facebook", "Ngân hàng Mẫu"]
     assert legacy.fingerprint(old.path) == old.before
+
+
+# ------------------------------------------------------------- sao lưu, xuất, nhập
+
+@pytest.fixture
+def data_tab(controller, dash, qtbot, monkeypatch, tmp_path):
+    settings = SettingsDialog(controller.session)
+    qtbot.addWidget(settings)
+    settings.data_tab.chosen = str(tmp_path / "file.pmbackup")
+    for name in ("getSaveFileName", "getOpenFileName"):
+        monkeypatch.setattr(QFileDialog, name, lambda *a: (settings.data_tab.chosen, ""))
+
+    def fill(dialog):
+        dialog.form.first.setText("mật khẩu sao lưu")
+        dialog.form.second.setText("mật khẩu sao lưu")
+        dialog.form.understood.setChecked(True)
+        dialog.save()
+        return dialog.result()
+
+    monkeypatch.setattr(BackupPasswordDialog, "exec", fill)
+    return settings.data_tab
+
+
+def test_backup_then_import_through_the_screens(dash, data_tab, messages, monkeypatch, tmp_path):
+    data_tab.btn_backup.click()  # hủy ở bước hỏi mật khẩu chính
+    assert not list(tmp_path.glob("*.pmbackup"))
+    messages.secrets = ["sai mat khau roi"]
+    data_tab.btn_backup.click()
+    assert "chưa đúng" in messages[-1][1] and not list(tmp_path.glob("*.pmbackup"))
+    messages.secrets = [PASSWORD]
+    data_tab.btn_backup.click()
+    assert "1 tài khoản" in messages[-1][1] and dash.vault.setting("last_backup_at")
+
+    for choice, expected in ((None, 1), (0, 1), (1, 2)):
+        monkeypatch.setattr(dialogs, "choose", lambda *a: choice)
+        messages.secrets = ["mật khẩu sao lưu"]
+        data_tab.btn_import.click()
+        assert len(dash.vault.accounts()) == expected
+    messages.secrets = ["sai"]
+    data_tab.btn_import.click()
+    assert "Sai mật khẩu sao lưu" in messages[-1][1]
+
+
+def test_json_export_warns_first_and_asks_for_the_password(dash, data_tab, messages, tmp_path):
+    data_tab.chosen = str(tmp_path / "xuat.json")
+    messages.answer = False
+    messages.secrets = [PASSWORD]
+    data_tab.btn_export.click()
+    assert "đọc được" in messages[-1][1] and messages.secrets == [PASSWORD]
+    messages.answer, messages.secrets = True, []
+    data_tab.btn_export.click()
+    assert not (tmp_path / "xuat.json").exists()
+    messages.secrets = [PASSWORD]
+    data_tab.btn_export.click()
+    assert "Giả-1!" in (tmp_path / "xuat.json").read_text(encoding="utf-8")
+
+
+def test_lock_during_an_export_writes_nothing(controller, dash, data_tab, messages, monkeypatch, tmp_path):
+    def lock_then_answer(*args):
+        controller.session.lock()
+        return str(tmp_path / "xuat.json"), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lock_then_answer)
+    messages.secrets = [PASSWORD]
+    data_tab.btn_export.click()
+    assert not (tmp_path / "xuat.json").exists()
+
+
+def test_delete_old_file_button(dash, data_tab, messages, tmp_path):
+    assert data_tab.btn_delete_old.isHidden()
+    old = tmp_path / "cu.db"
+    old.write_bytes(b"gia")
+    dash.vault.set_settings(legacy_file={"path": str(old), "sha256": legacy.fingerprint(old)})
+    data_tab.update_old_file()
+    assert not data_tab.btn_delete_old.isHidden() and not data_tab.btn_delete_old.isEnabled()
+    messages.secrets = [PASSWORD]
+    data_tab.btn_backup.click()
+    assert data_tab.btn_delete_old.isEnabled() and old.exists()
+    messages.secrets = [PASSWORD]
+    data_tab.btn_delete_old.click()
+    assert not old.exists() and data_tab.btn_delete_old.isHidden()

@@ -249,3 +249,34 @@ def test_locked_old_vault_reports_cleanly(old, target):
         with pytest.raises(LegacyError):
             legacy.read(old.path, OLD_PASSWORD)
         busy.rollback()
+
+
+# -------------------------------------------------------------- xóa file kho cũ
+
+@pytest.fixture
+def moved(tmp_path, target):
+    old = OldVault(tmp_path / "xoa" / "vault.db")
+    old.build()
+    return old, legacy.migrate(old.path, OLD_PASSWORD, PASSWORD, target)
+
+
+def test_old_file_is_deleted_only_after_a_backup(moved):
+    old, vault = moved
+    assert legacy.old_file(vault) == old.path
+    with pytest.raises(LegacyError, match="sao lưu"):
+        legacy.delete_old_file(vault)
+    vault.set_settings(last_backup_at="2026-01-01")
+    legacy.delete_old_file(vault)
+    assert not old.path.exists() and legacy.old_file(vault) is None
+    with pytest.raises(LegacyError):
+        legacy.delete_old_file(vault)
+
+
+def test_old_file_with_newer_data_is_never_deleted(moved):
+    old, vault = moved
+    vault.set_settings(last_backup_at="2026-01-01")
+    with closing(sqlite3.connect(old.path)) as conn, conn:
+        conn.execute("UPDATE accounts SET note = 'sửa sau khi chuyển'")
+    with pytest.raises(LegacyError, match="thay đổi"):
+        legacy.delete_old_file(vault)
+    assert old.path.exists()
