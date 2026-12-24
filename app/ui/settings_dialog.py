@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QKeyS
 
 from app.autofill import parse_hotkey
 from app.ui import dialogs
-from app.vault import ConfigManager
+from app.ui.password_form import ChangePasswordDialog
 
 
 class SettingsDialog(QDialog):
@@ -39,9 +39,9 @@ class SettingsDialog(QDialog):
         tab = QWidget()
         layout = QFormLayout(tab)
         self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Tối", "Dark Mode")
-        self.theme_combo.addItem("Sáng", "Light Mode")
-        self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(ConfigManager.get("theme"))))
+        self.theme_combo.addItem("Tối", "dark")
+        self.theme_combo.addItem("Sáng", "light")
+        self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(self.vault.get_pref("theme"))))
         layout.addRow("Màu nền:", self.theme_combo)
         return tab
 
@@ -64,16 +64,12 @@ class SettingsDialog(QDialog):
     def _security_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        self.btn_set_pin = QPushButton("Đặt hoặc đổi mã PIN")
-        self.btn_set_pin.setStyleSheet("background-color: #198754; padding: 8px; color: white; font-weight: bold;")
-        self.btn_set_pin.clicked.connect(self.set_pin)
-        self.btn_remove_pin = QPushButton("Gỡ mã PIN")
-        self.btn_remove_pin.setStyleSheet("background-color: #dc3545; padding: 8px; color: white; font-weight: bold; margin-top: 10px;")
-        self.btn_remove_pin.clicked.connect(self.remove_pin)
+        self.btn_password = QPushButton("Đổi mật khẩu chính")
+        self.btn_password.clicked.connect(self.change_password)
         self.auto_lock_cb = QCheckBox("Tự khóa sau 3 phút không thao tác")
         self.auto_lock_cb.setStyleSheet("margin-top: 15px; font-weight: bold;")
         self.auto_lock_cb.setChecked(self.vault.setting("auto_lock"))
-        for widget in (self.btn_set_pin, self.btn_remove_pin, self.auto_lock_cb):
+        for widget in (self.btn_password, self.auto_lock_cb):
             layout.addWidget(widget)
         layout.addStretch()
         return tab
@@ -100,19 +96,9 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return tab
 
-    def set_pin(self):
-        pin = dialogs.ask_secret(self, "Đặt mã PIN", "Mã PIN mới, ít nhất 6 chữ số:")
-        if pin is None:
-            return
-        if not (pin.isascii() and pin.isdigit() and len(pin) >= 6):
-            dialogs.warn(self, "Mã PIN chưa hợp lệ", "Mã PIN phải có ít nhất 6 chữ số.")
-            return
-        self.session.set_pin(pin)
-        dialogs.info(self, "Xong", "Đã đặt mã PIN.")
-
-    def remove_pin(self):
-        if dialogs.ask(self, "Gỡ mã PIN", "Gỡ mã PIN và chỉ dùng mật khẩu chính?", "Gỡ PIN"):
-            self.session.remove_pin()
+    def change_password(self):
+        if dialogs.run(ChangePasswordDialog(self.vault, self)):
+            dialogs.info(self, "Đã đổi mật khẩu chính", "Từ giờ hãy dùng mật khẩu mới để mở kho.")
 
     def save_settings(self):
         hotkey = self.hotkey_input.keySequence().toString(QKeySequence.PortableText)
@@ -126,8 +112,8 @@ class SettingsDialog(QDialog):
                          f"Một app khác đang dùng {hotkey}. Hãy chọn phím khác.")
             return
         theme = self.theme_combo.currentData()
-        if theme != ConfigManager.get("theme", "Dark Mode"):
-            ConfigManager.set("theme", theme)
+        if theme != self.vault.get_pref("theme", "dark"):
+            self.vault.set_pref("theme", theme)
             dialogs.info(self, "Đã lưu", "Màu nền mới có hiệu lực khi mở lại app.")
         if not self.session.is_open:
             return

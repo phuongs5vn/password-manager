@@ -6,13 +6,14 @@ import keyboard
 import pyperclip
 import pytest
 
-from app import autofill
+from app import autofill, crypto
 from app.autofill import Autofill, GlobalHotkey, SecretClipboard, Window
 from app.session import Session
 from app.ui import dialogs
 from app.ui.controller import AppController
 
 PASSWORD = "cum tu gia de thu nghiem"
+REAL_KDF = dict(crypto.KDF)
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +30,8 @@ def isolated(tmp_path, monkeypatch):
     for name in ("copy", "paste"):
         monkeypatch.setattr(pyperclip, name, blocked)
     monkeypatch.setattr(autofill.WindowsHotkeys, "register", blocked)
+    # Mức thấp nhất app chấp nhận, để test chạy nhanh
+    monkeypatch.setattr(crypto, "KDF", {"memory_kib": 19 * 1024, "iterations": 1, "lanes": 1})
     return tmp_path
 
 

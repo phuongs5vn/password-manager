@@ -1,11 +1,9 @@
 """Trạng thái mở hoặc khóa của kho, và tự khóa khi không hoạt động."""
-import bcrypt
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 
-from app.vault import ConfigManager, Vault
+from app.vault import Vault, WrongPassword
 
 AUTO_LOCK_MS = 180_000  # 3 phút
-MAX_PIN_ATTEMPTS = 5
 
 
 class Session(QObject):
@@ -15,7 +13,6 @@ class Session(QObject):
     def __init__(self, vault=None, parent=None):
         super().__init__(parent)
         self.vault = vault or Vault()
-        self.failed_pin_attempts = 0
         self.inactivity_timer = QTimer(self)
         self.inactivity_timer.setInterval(AUTO_LOCK_MS)
         self.inactivity_timer.timeout.connect(self.lock)
@@ -24,50 +21,20 @@ class Session(QObject):
     def is_open(self):
         return self.vault.is_open
 
-    @property
-    def has_master(self):
-        return bool(ConfigManager.get("master_hash"))
-
-    @property
-    def pin_available(self):
-        return bool(ConfigManager.get("unlock_pin")) and self.failed_pin_attempts < MAX_PIN_ATTEMPTS
-
     def create(self, password):
-        ConfigManager.set("master_hash", self._hash(password))
-        self._open()
+        self.vault = Vault.create(self.vault.path, password)
+        self._opened()
 
     def unlock_password(self, password):
-        if not self._matches(password, "master_hash"):
+        """False nếu sai mật khẩu. File kho hỏng thì báo VaultCorrupt."""
+        try:
+            self.vault.unlock(password)
+        except WrongPassword:
             return False
-        self._open()
+        self._opened()
         return True
 
-    def unlock_pin(self, pin):
-        if not self.pin_available:
-            return False
-        if not self._matches(pin, "unlock_pin"):
-            self.failed_pin_attempts += 1
-            return False
-        self._open()
-        return True
-
-    def set_pin(self, pin):
-        ConfigManager.set("unlock_pin", self._hash(pin))
-
-    def remove_pin(self):
-        ConfigManager.set("unlock_pin", "")
-
-    @staticmethod
-    def _hash(text):
-        return bcrypt.hashpw(text.encode("utf-8")[:72], bcrypt.gensalt()).decode("utf-8")
-
-    @staticmethod
-    def _matches(text, key):
-        return bcrypt.checkpw(text.encode("utf-8")[:72], ConfigManager.get(key).encode("utf-8"))
-
-    def _open(self):
-        self.failed_pin_attempts = 0
-        self.vault.is_open = True
+    def _opened(self):
         self.apply_auto_lock()
         self.unlocked.emit()
 
@@ -75,7 +42,7 @@ class Session(QObject):
         if not self.is_open:
             return
         self.inactivity_timer.stop()
-        self.vault.is_open = False
+        self.vault.lock()
         self.locked.emit()
 
     def apply_auto_lock(self):

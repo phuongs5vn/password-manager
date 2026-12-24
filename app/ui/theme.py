@@ -22,4 +22,4 @@ QDialog { background-color: #1e1e1e; }
 
 
 def stylesheet(name):
-    return LIGHT if name == 'Light Mode' else DARK
+    return LIGHT if name == "light" else DARK

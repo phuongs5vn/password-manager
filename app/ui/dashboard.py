@@ -242,6 +242,11 @@ class DashboardView(QWidget):
         self.hotkey.unregister()
         return free
 
+    def warn_about_damage(self):
+        if self.vault.damaged:
+            self.set_status(f"Có {self.vault.damaged} bản ghi bị hỏng nên không đọc được. "
+                            "App giữ nguyên chúng trong file kho. Hãy khôi phục từ bản sao lưu nếu thiếu tài khoản.")
+
     def register_hotkey(self):
         text = self.vault.setting("hotkey")
         if not self.hotkey.register(text):

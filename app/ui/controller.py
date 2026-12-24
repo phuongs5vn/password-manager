@@ -6,7 +6,7 @@ from app.autofill import Autofill, GlobalHotkey, SecretClipboard
 from app.session import ActivityFilter, Session
 from app.ui import dialogs
 from app.ui.dashboard import DashboardView
-from app.ui.login import LoginView
+from app.ui.login import LoginView, WelcomeView
 
 
 class AppController(QObject):
@@ -34,13 +34,16 @@ class AppController(QObject):
         self._show_login()
 
     def _show_login(self, minimized=False):
-        self.login = LoginView(self.session, self._notice)
+        # Có file kho thì chỉ mời mở khóa, kể cả khi file hỏng: không bao giờ tạo đè lên
+        view = LoginView if self.session.vault.exists() else WelcomeView
+        self.login = view(self.session, self._notice)
         self._notice = ""
         self.login.showMinimized() if minimized else self.login.show()
 
     def _on_unlocked(self):
         self.dashboard = DashboardView(self.session, self.autofill, self.clipboard, self.hotkey)
         self.dashboard.register_hotkey()
+        self.dashboard.warn_about_damage()
         self.dashboard.show()
         self.login.close()
         self.login.deleteLater()

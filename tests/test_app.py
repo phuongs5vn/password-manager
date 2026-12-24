@@ -1,38 +1,37 @@
 """Thử cả app qua giao diện, với bàn phím, phím tắt và clipboard giả."""
-import sqlite3
-from contextlib import closing
+from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
-from app import paths
-from app.crypto import CryptoManager
 from app.ui import dashboard as dashboard_module
 from app.ui import dialogs
 from app.ui.account_dialog import AccountDialog
+from app.ui.login import LoginView, WelcomeView
+from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.settings_dialog import SettingsDialog
-from app.vault import Account, init_db
+from app.vault import Account
 
 from tests.conftest import PASSWORD
 
 SAMPLE = Account(title="Facebook", username="an@example.com", password="Giả-1!", url="https://facebook.com",
                  note="ghi chú có dấu", category="Bank", is_favorite=True)
 REAL_ASK = dialogs.ask
-OLD_SCHEMA = ("CREATE TABLE accounts (id INTEGER PRIMARY KEY, title TEXT, username TEXT, password TEXT, "
-              "note TEXT, category TEXT, is_favorite INTEGER DEFAULT 0, url TEXT, is_deleted INTEGER DEFAULT 0)")
-
-
-@pytest.fixture(autouse=True)
-def database(isolated):
-    init_db()
 
 
 def unlock(controller):
-    controller.login.password_input.setText(PASSWORD)
-    controller.login.process_auth()
+    login = controller.login
+    if isinstance(login, WelcomeView):
+        login.form.first.setText(PASSWORD)
+        login.form.second.setText(PASSWORD)
+        login.form.understood.setChecked(True)
+        login.create()
+    else:
+        login.password_input.setText(PASSWORD)
+        login.process_auth()
     return controller.dashboard
 
 
@@ -61,19 +60,11 @@ def edit(monkeypatch, dashboard, change):
 
 # ------------------------------------------------------------------- tài khoản
 
-@pytest.mark.parametrize("schema", [None, OLD_SCHEMA], ids=["kho mới", "kho cũ, url ở cuối"])
-def test_editing_one_field_keeps_the_rest(controller, monkeypatch, schema):
-    if schema:
-        with closing(sqlite3.connect(paths.DB_PATH)) as conn, conn:
-            conn.execute("DROP TABLE accounts")
-            conn.execute(schema)
-    dashboard = unlock(controller)
-    dashboard.vault.save(SAMPLE)
-    dashboard.load_data()
-    dashboard.table.setCurrentCell(0, 1)
-    edit(monkeypatch, dashboard, lambda dialog: dialog.title_input.setText("Tên mới"))
-    [saved] = dashboard.vault.accounts()
-    assert saved == Account(**{**vars(SAMPLE), "id": saved.id, "title": "Tên mới"})
+def test_editing_one_field_keeps_the_rest(dash, monkeypatch):
+    [before] = dash.vault.accounts()
+    edit(monkeypatch, dash, lambda dialog: dialog.title_input.setText("Tên mới"))
+    [saved] = dash.vault.accounts()
+    assert saved == replace(before, title="Tên mới")
 
 
 @pytest.mark.parametrize("field, value", [("category", "Danh mục lạ"), ("category", ""), ("note", "hai\ndòng")])
@@ -240,3 +231,56 @@ def test_open_website_adds_scheme(dash, monkeypatch):
     dash.vault.save(account)
     dash.open_website(account.id)
     assert opened == ["https://example.com"]
+
+
+# ---------------------------------------------------- tạo kho, đổi mật khẩu chính
+
+@pytest.mark.parametrize("first, second, understood, expected", [
+    ("ngắn quá", "ngắn quá", True, "12 ký tự"),
+    (PASSWORD, PASSWORD + "x", True, "chưa giống"),
+    (PASSWORD, PASSWORD, False, "đã hiểu"),
+])
+def test_create_vault_rules(controller, messages, first, second, understood, expected):
+    form = controller.login.form
+    form.first.setText(first)
+    form.second.setText(second)
+    form.understood.setChecked(understood)
+    controller.login.create()
+    assert expected in messages[-1][1]
+    assert not controller.session.vault.exists()
+
+
+def test_wrong_password_then_right(controller, dash):
+    controller.session.lock()
+    controller.login.password_input.setText("sai mat khau roi")
+    controller.login.process_auth()
+    assert "Sai" in controller.login.notice.text() and not controller.session.is_open
+    assert titles(unlock(controller)) == ["Facebook"]
+
+
+def test_broken_vault_file_is_never_replaced(controller, dash, qtbot):
+    controller.session.lock()
+    path = controller.session.vault.path
+    path.write_bytes(b"khong phai sqlite")
+    assert isinstance(controller.login, LoginView)
+    controller.login.password_input.setText(PASSWORD)
+    controller.login.process_auth()
+    assert "hỏng" in controller.login.notice.text()
+    assert path.read_bytes() == b"khong phai sqlite"
+
+
+def test_change_password_dialog(controller, dash, qtbot, messages):
+    dialog = ChangePasswordDialog(dash.vault)
+    qtbot.addWidget(dialog)
+    dialog.current.setText("sai mat khau roi")
+    for field in (dialog.form.first, dialog.form.second):
+        field.setText("mot cum tu gia khac")
+    dialog.form.understood.setChecked(True)
+    dialog.save()
+    assert "Sai mật khẩu" in messages[-1][1]
+    dialog.current.setText(PASSWORD)
+    dialog.save()
+    assert dialog.result() == QDialog.Accepted
+    controller.session.lock()
+    assert not controller.session.unlock_password(PASSWORD)
+    assert controller.session.unlock_password("mot cum tu gia khac")

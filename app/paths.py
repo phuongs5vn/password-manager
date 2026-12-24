@@ -1,1 +1,20 @@
-DB_PATH = "vault.db"
+"""Nơi lưu kho và thư mục của app."""
+import os
+import sys
+from pathlib import Path
+
+
+def data_dir():
+    base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    return Path(base) / "PasswordManager"
+
+
+def vault_path():
+    return data_dir() / "vault.db"
+
+
+def app_dir():
+    """Thư mục chứa file exe, hoặc chứa main.py khi chạy từ code."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
