@@ -1,4 +1,5 @@
 """Hộp thoại dùng chung, nút bấm bằng tiếng Việt."""
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLineEdit, QMessageBox
 
 from app.ui.widgets import Dialog, button, label
@@ -11,8 +12,16 @@ def dispose(widget):
     widget.deleteLater()
 
 
-def _message(parent, icon, title, text):
+def _box(parent, icon, title, text):
     box = QMessageBox(icon, title, text, parent=parent)
+    box.setTextFormat(Qt.PlainText)
+    if parent is None:  # hỏi trong lúc người dùng ở cửa sổ khác
+        box.setWindowFlag(Qt.WindowStaysOnTopHint)
+    return box
+
+
+def _message(parent, icon, title, text):
+    box = _box(parent, icon, title, text)
     _add(box, "Đóng", QMessageBox.AcceptRole, "primary")
     box.exec()
     dispose(box)
@@ -46,7 +55,7 @@ def attempt(parent, title, action):
 
 def ask(parent, title, text, yes="Đồng ý", no="Hủy"):
     """Trả về True khi bấm nút đồng ý. Bị đóng vì bất kỳ lý do gì cũng tính là không."""
-    box = QMessageBox(QMessageBox.Question, title, text, parent=parent)
+    box = _box(parent, QMessageBox.Question, title, text)
     accept = _add(box, yes, QMessageBox.AcceptRole)
     refuse = _add(box, no, QMessageBox.RejectRole, "primary")
     box.setDefaultButton(refuse)
@@ -59,7 +68,7 @@ def ask(parent, title, text, yes="Đồng ý", no="Hủy"):
 
 def choose(parent, title, text, options):
     """Trả về số thứ tự lựa chọn, None nếu hủy hoặc bị đóng."""
-    box = QMessageBox(QMessageBox.Question, title, text, parent=parent)
+    box = _box(parent, QMessageBox.Question, title, text)
     buttons = [_add(box, option, QMessageBox.AcceptRole) for option in options]
     cancel = _add(box, "Hủy", QMessageBox.RejectRole, "primary")
     box.setDefaultButton(cancel)

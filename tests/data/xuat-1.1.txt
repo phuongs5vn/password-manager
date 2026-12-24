@@ -1,0 +1,18 @@
+{
+  "format": "password-manager-json",
+  "version": 1,
+  "accounts": [
+    {
+      "title": "Gmail mẫu",
+      "username": "an@example.com",
+      "password": "Giả-1!",
+      "url": "https://mail.example",
+      "note": "hai\ndòng",
+      "category": "Email",
+      "is_favorite": true,
+      "is_deleted": false,
+      "created_at": "2026-01-02T03:04:05+00:00",
+      "password_changed_at": "2026-02-03T04:05:06+00:00"
+    }
+  ]
+}

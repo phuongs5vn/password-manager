@@ -2,184 +2,53 @@
 import ctypes
 import hashlib
 import os
-import random
 import secrets
 import threading
 import time
 from ctypes import wintypes
-from dataclasses import dataclass
-from enum import Enum
 
-import keyboard
 import pyperclip
 from PySide6.QtCore import (QAbstractNativeEventFilter, QCoreApplication, QObject, Qt,
                             QTimer, Signal)
 
-# ---------------------------------------------------------------- Windows API
+from app import matching
+from app.typist import Outcome, Target, Typist, settle
+from app.windows import foreground_window, kernel32, program_name, user32
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
-user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
 user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 
-MODIFIER_KEYS = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, Windows trái và phải
-
-
-@dataclass(frozen=True)
-class Window:
-    handle: int
-    title: str
-    pid: int
-
-
-def foreground_window():
-    """Cửa sổ đang ở trước, hoặc None nếu không có."""
-    handle = user32.GetForegroundWindow()
-    if not handle:
-        return None
-    pid = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
-    if pid.value == os.getpid():
-        # Hỏi tiêu đề cửa sổ của chính mình từ luồng khác sẽ phải chờ luồng giao diện,
-        # và luồng đó có thể đang chờ ta dừng gõ. Không cần tiêu đề thì đừng hỏi.
-        return Window(handle, "", pid.value)
-    buffer = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(handle) + 1)
-    user32.GetWindowTextW(handle, buffer, len(buffer))
-    return Window(handle, buffer.value, pid.value)
-
-
-def modifiers_down():
-    return any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in MODIFIER_KEYS)
-
-
-def write_char(char):
-    keyboard.write(char, exact=True, restore_state_after=False)
-
-
-def press_key(name):
-    keyboard.send(name)
-
-
-# ------------------------------------------------------------------- Gõ phím
-
-class Outcome(Enum):
-    DONE = "Đã điền xong."
-    LOCKED = "Đã dừng tự điền vì app đã khóa."
-    CANCELLED = "Đã hủy tự điền."
-    WINDOW_CHANGED = "Đã dừng tự điền vì cửa sổ đích không còn ở trước."
-    TITLE_CHANGED = ("Đã dừng tự điền vì tiêu đề cửa sổ đã đổi, có thể do chuyển tab. "
-                     "Mật khẩu chưa được gõ hoặc mới gõ một phần.")
-    MODIFIERS_HELD = "Đã hủy tự điền vì phím Ctrl, Shift, Alt hoặc Windows bị giữ quá 2 giây."
-    OWN_WINDOW = "Chưa điền gì vì cửa sổ đang mở là chính app này."
-    NO_WINDOW = "Chưa điền gì vì không có cửa sổ nào đang mở."
-    UNTYPABLE = "Chưa điền gì vì username hoặc mật khẩu có ký tự xuống dòng hay ký tự điều khiển."
-    ERROR = "Đã dừng tự điền vì Windows báo lỗi khi gõ phím."
-
-
-class _Stop(Exception):
-    def __init__(self, outcome):
-        self.outcome = outcome
-
-
-class Typist:
-    """Gõ username, Tab, mật khẩu và kiểm tra an toàn trước từng phím.
-
-    Mọi thứ chạm vào máy thật được truyền từ ngoài vào để test bằng đồ giả.
-    """
-
-    MODIFIER_TIMEOUT = 2.0
-    POLL = 0.05
-
-    def __init__(self, *, is_unlocked, write_char=write_char, press_key=press_key,
-                 foreground=foreground_window, sleep=time.sleep,
-                 modifiers_down=modifiers_down):
-        self._is_unlocked = is_unlocked
-        self._write_char = write_char
-        self._press_key = press_key
-        self._foreground = foreground
-        self._sleep = sleep
-        self._modifiers_down = modifiers_down
-        # Kiểm tra và gõ nằm chung một khóa: cancel() trả về rồi thì không còn phím nào được gõ.
-        self._gate = threading.Lock()
-        self._cancelled = False
-
-    def cancel(self):
-        with self._gate:
-            self._cancelled = True
-
-    def run(self, username, password, target, human=False):
-        if any(ord(char) < 32 or ord(char) == 127 for char in username + password):
-            return Outcome.UNTYPABLE
-        try:
-            self._wait_for_modifiers(target)
-            for char in username:
-                self._send(self._write_char, char, target)
-                self._pause(human)
-            self._wait_for_modifiers(target)
-            self._send(self._press_key, "tab", target)
-            self._sleep(0.1)
-            for char in password:
-                self._send(self._write_char, char, target, same_title=True)
-                self._pause(human)
-            return Outcome.DONE
-        except _Stop as stop:
-            return stop.outcome
-        except Exception:  # không đưa nội dung lỗi ra ngoài, phòng khi có mật khẩu trong đó
-            return Outcome.ERROR
-
-    def _check(self, target, same_title=False):
-        if not self._is_unlocked():
-            raise _Stop(Outcome.LOCKED)
-        if self._cancelled:
-            raise _Stop(Outcome.CANCELLED)
-        window = self._foreground()
-        if window is None or window.handle != target.handle:
-            raise _Stop(Outcome.WINDOW_CHANGED)
-        if same_title and window.title != target.title:
-            raise _Stop(Outcome.TITLE_CHANGED)
-
-    def _send(self, action, value, target, same_title=False):
-        with self._gate:
-            self._check(target, same_title)
-            action(value)
-
-    def _wait_for_modifiers(self, target):
-        for _ in range(round(self.MODIFIER_TIMEOUT / self.POLL)):
-            self._check(target)
-            if not self._modifiers_down():
-                return
-            self._sleep(self.POLL)
-        raise _Stop(Outcome.MODIFIERS_HELD)
-
-    def _pause(self, human):
-        # random là đủ ở đây: độ trễ khi gõ không liên quan tới bảo mật
-        self._sleep(random.uniform(0.02, 0.1) if human else 0.01)
-
 
 class Autofill(QObject):
-    """Đếm ngược trên luồng giao diện rồi gõ ở luồng riêng."""
+    """Đếm ngược, xem cửa sổ đích, chờ giao diện chọn tài khoản, rồi gõ ở luồng riêng.
+
+    Sau ready(target), nơi nhận phải gọi type() hoặc cancel().
+    """
 
     changed = Signal()
+    ready = Signal(object)
     finished = Signal(object)
+    _seen = Signal(int, object)
     _typed = Signal(object)
 
-    def __init__(self, is_unlocked, *, second_ms=1000, foreground=foreground_window,
-                 parent=None, **typist_options):
+    def __init__(self, is_unlocked, *, second_ms=1000, reader=None, program=program_name,
+                 foreground=foreground_window, sleep=time.sleep, parent=None, **typist_options):
         super().__init__(parent)
         self._is_unlocked = is_unlocked
+        self._reader = reader
+        self._program = program
         self._foreground = foreground
-        self._typist_options = typist_options
+        self._sleep = sleep
+        self._typist_options = dict(typist_options, reader=reader, foreground=foreground, sleep=sleep)
         self._typist = None
-        self._job = None
+        self._looks = 0       # số thứ tự lần xem cửa sổ, để bỏ qua câu trả lời của lần đã hủy
+        self._looking = False
+        self._target = None   # đang chờ giao diện chọn tài khoản cho cửa sổ này
         self.remaining = 0
         self._timer = QTimer(self)
         self._timer.setInterval(second_ms)
         self._timer.timeout.connect(self._tick)
+        self._seen.connect(self._on_seen, Qt.QueuedConnection)
         self._typed.connect(self._finish, Qt.QueuedConnection)
 
     @property
@@ -187,24 +56,30 @@ class Autofill(QObject):
         return self._timer.isActive()
 
     @property
-    def active(self):
-        return self.counting or self._typist is not None
+    def choosing(self):
+        return self._target is not None
 
-    def start(self, credentials, delay, human=False):
-        """credentials() trả về (username, password), chỉ được gọi khi đã đếm xong."""
+    @property
+    def active(self):
+        return self.counting or self._looking or self.choosing or self._typist is not None
+
+    def start(self, delay=0):
+        """delay là số giây chờ, 0 thì xem cửa sổ đang mở ngay lúc này."""
         if self.active or not self._is_unlocked():
             return False
-        self._job = (credentials, human)
-        self.remaining = delay
-        self._timer.start()
-        self.changed.emit()
+        if delay:
+            self.remaining = delay
+            self._timer.start()
+            self.changed.emit()
+        else:
+            self._look()
         return True
 
     def cancel(self):
-        if self.counting:
-            self._finish(Outcome.CANCELLED if self._is_unlocked() else Outcome.LOCKED)
-        elif self._typist is not None:
+        if self._typist is not None:
             self._typist.cancel()
+        elif self.active:
+            self._finish(Outcome.CANCELLED if self._is_unlocked() else Outcome.LOCKED)
 
     def _tick(self):
         self.remaining -= 1
@@ -212,36 +87,76 @@ class Autofill(QObject):
             self.changed.emit()
             return
         self._timer.stop()
-        credentials, human = self._job
-        self._job = None
+        self._look()
+
+    def _look(self):
         if not self._is_unlocked():
             return self._finish(Outcome.LOCKED)
-        target = self._foreground()
-        if target is None:
+        window = self._foreground()
+        if window is None:
             return self._finish(Outcome.NO_WINDOW)
-        if target.pid == os.getpid():
+        if window.pid == os.getpid():
             return self._finish(Outcome.OWN_WINDOW)
-        username, password = credentials()
-        self._typist = Typist(is_unlocked=self._is_unlocked, foreground=self._foreground,
-                              **self._typist_options)
-        threading.Thread(target=self._type, args=(self._typist, username, password, target, human),
+        self._looks += 1
+        self._looking = True
+        threading.Thread(target=self._inspect, args=(self._looks, window), daemon=True).start()
+        self.changed.emit()
+
+    def _inspect(self, number, window):
+        """Chạy ở luồng riêng vì UI Automation có thể trả lời chậm."""
+        program, seen = "", None
+        try:
+            program = self._program(window.pid)
+            if self._reader is not None:
+                self._reader.begin()
+                seen = settle(self._reader.focused, program, self._sleep)
+        except Exception:
+            pass  # không đọc được thì coi như chỉ biết tiêu đề
+        _emit(self._seen, number, Target(window, program, seen))
+
+    def _on_seen(self, number, target):
+        if number != self._looks or not self._looking:
+            return
+        self._looking = False
+        window = self._foreground()
+        if not self._is_unlocked():
+            self._finish(Outcome.LOCKED)
+        elif window is None or window.handle != target.window.handle:
+            self._finish(Outcome.WINDOW_CHANGED)
+        elif matching.is_browser_ui(target.field, target.program):
+            self._finish(Outcome.BROWSER_UI)
+        else:
+            self._target = target
+            self.changed.emit()
+            self.ready.emit(target)
+
+    def type(self, fill, human=False, bring_front=False):
+        target, self._target = self._target, None
+        if target is None:
+            return
+        self._typist = Typist(is_unlocked=self._is_unlocked, **self._typist_options)
+        threading.Thread(target=self._run, args=(self._typist, fill, target, human, bring_front),
                          daemon=True).start()
         self.changed.emit()
 
-    def _type(self, typist, username, password, target, human):
-        outcome = typist.run(username, password, target, human)
-        try:
-            self._typed.emit(outcome)
-        except RuntimeError:
-            pass  # app đang thoát
+    def _run(self, typist, *job):
+        _emit(self._typed, typist.run(*job))
 
     def _finish(self, outcome):
         self._timer.stop()
-        self._job = None
+        self._looking = False
+        self._target = None
         self._typist = None
         self.remaining = 0
         self.changed.emit()
         self.finished.emit(outcome)
+
+
+def _emit(signal, *values):
+    try:
+        signal.emit(*values)
+    except RuntimeError:
+        pass  # app đang thoát
 
 
 # ------------------------------------------------------------------- Phím tắt
@@ -325,7 +240,6 @@ class GlobalHotkey(QObject):
 
 # ------------------------------------------------------------------ Clipboard
 
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
 kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
 kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]

@@ -1,15 +1,15 @@
 """Trang Cài đặt."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QCheckBox, QFormLayout, QHBoxLayout, QKeySequenceEdit, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QFormLayout, QHBoxLayout, QKeySequenceEdit, QVBoxLayout,
+                               QWidget)
 
 from app.autofill import parse_hotkey
 from app.session import MIN_PIN_LENGTH, valid_pin
 from app.ui import dialogs, theme
 from app.ui.data_tab import DataTab
 from app.ui.password_form import ChangePasswordDialog
-from app.ui.widgets import Dropdown, button, card, label, page_header, scroll
+from app.ui.widgets import Dropdown, button, card, label, page_header, scroll, tab_widget
 
 
 class HotkeyEdit(QKeySequenceEdit):
@@ -54,10 +54,7 @@ class SettingsPage(QWidget):
         self.vault = session.vault
         self.hotkey_free = hotkey_free
         self.say = say
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        self.tabs.tabBar().setDrawBase(False)
-        self.tabs.tabBar().setExpanding(False)
+        self.tabs = tab_widget()
         self.data_tab = DataTab(session)
         self.data_tab.imported.connect(self._imported)
         for title, tab in (("Giao diện", self._appearance_tab()), ("Tự điền", self._autofill_tab()),
@@ -87,8 +84,10 @@ class SettingsPage(QWidget):
         self.delay_combo = Dropdown((f"{seconds} giây", seconds) for seconds in (1, 2, 3))
         self.hotkey_input = HotkeyEdit()
         self.human_typing_cb = QCheckBox("Gõ chậm và ngắt quãng như người thật")
-        layout.addRow("Chờ trước khi điền:", self.delay_combo)
+        layout.addRow("Chờ sau khi bấm nút:", self.delay_combo)
         layout.addRow("Phím tắt:", self.hotkey_input)
+        layout.addRow(label("Phím tắt điền ngay vào cửa sổ đang mở và tự tìm tài khoản hợp với nó. "
+                            "App chưa chắc thì sẽ hỏi lại.", "muted", wrap=True))
         layout.addRow(self.human_typing_cb)
         return tab
 

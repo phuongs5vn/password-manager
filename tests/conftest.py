@@ -6,13 +6,15 @@ import keyboard
 import pyperclip
 import pytest
 
-from app import autofill, crypto, paths
-from app.autofill import Autofill, GlobalHotkey, SecretClipboard, Window
+from app import autofill, crypto, paths, windows
+from app.autofill import Autofill, GlobalHotkey, SecretClipboard
 from app.session import Session
 from app.ui import dialogs, theme
 from app.ui.controller import AppController
 from app.ui.login import WelcomeView
+from app.uia import Field
 from app.vault import Account
+from app.windows import Window
 
 PASSWORD = "cum tu gia de thu nghiem"
 REAL_KDF = dict(crypto.KDF)
@@ -34,6 +36,7 @@ def isolated(tmp_path, monkeypatch):
         monkeypatch.setattr(keyboard, name, blocked)
     for name in ("copy", "paste"):
         monkeypatch.setattr(pyperclip, name, blocked)
+    monkeypatch.setattr(windows, "key_event", blocked)
     monkeypatch.setattr(autofill, "copy_private", blocked)
     monkeypatch.setattr(autofill.WindowsHotkeys, "register", blocked)
     # Mức thấp nhất app chấp nhận, để test chạy nhanh
@@ -91,9 +94,76 @@ class FakeDesktop:
         self.held -= 1
         return self.held >= 0
 
+    def activate(self, handle):
+        pass
+
+    def program(self, pid):
+        return "phanmem.exe"
+
     def options(self):
         return {name: getattr(self, name) for name in
-                ("write_char", "press_key", "foreground", "sleep", "modifiers_down")}
+                ("write_char", "press_key", "foreground", "sleep", "modifiers_down", "activate")}
+
+
+class FakeBrowser(FakeDesktop):
+    """Trình duyệt giả, cũng đóng vai UI Automation: phím gõ vào ô nào thì nằm lại ở ô đó.
+
+    fields là các ô theo thứ tự Tab. "bar" là thanh địa chỉ, "body" là thân trang, "link" là liên kết.
+    """
+
+    URL = "https://facebook.com/login"
+
+    def __init__(self, url=URL, fields=("username", "password"), at="username", title="Facebook - Google Chrome"):
+        super().__init__()
+        self.window = Window(100, title, 999_999)
+        self.url, self.fields, self.at = url, list(fields), at
+        self.text = {}
+        self.answers = True      # False: UI Automation không trả lời
+        self.hidden = 0          # số lần hỏi đầu chưa thấy trang
+        self.on_enter = lambda: None
+        self.asked = 0
+
+    def program(self, pid):
+        return "chrome.exe"
+
+    def write_char(self, char):
+        self.text[self.at] = self.text.get(self.at, "") + char
+        super().write_char(char)
+
+    def press_key(self, name):
+        if name == "tab":
+            place = self.fields.index(self.at) + 1 if self.at in self.fields else 0
+            self.at = self.fields[place] if place < len(self.fields) else "bar"
+        elif name == "ctrl+a":
+            self.text[self.at] = ""
+        elif name == "enter":
+            self.on_enter()
+        super().press_key(name)
+
+    def go(self, url, fields, at, title="Trang khác - Google Chrome"):
+        self.url, self.fields, self.at = url, list(fields), at
+        self.window = Window(self.window.handle, title, self.window.pid)
+
+    def begin(self):
+        pass
+
+    def focused(self):
+        self.asked += 1
+        if not self.answers:
+            return None
+        if self.hidden > 0:
+            self.hidden -= 1
+            return Field("Pane")
+        if self.at == "bar":
+            return Field("Edit", is_address_bar=True, key=("bar",))
+        control = {"link": "Hyperlink", "body": "Document"}.get(self.at.rstrip("0123456789"), "Edit")
+        return Field(control, is_password=self.at.startswith("password"), in_page=True, url=self.url, key=(self.at,))
+
+    def focus_only_password(self):
+        found = [name for name in self.fields if name.startswith("password")]
+        if len(found) == 1:
+            self.at = found[0]
+        return len(found) == 1
 
 
 class FakeClipboard:
@@ -144,7 +214,8 @@ def controller(qtbot, qapp, desktop, clip, messages):
     session = Session()
     app = AppController(
         session,
-        Autofill(lambda: session.is_open, second_ms=5, **desktop.options()),
+        Autofill(lambda: session.is_open, second_ms=5, program=desktop.program,
+                 reader=desktop if isinstance(desktop, FakeBrowser) else None, **desktop.options()),
         GlobalHotkey(FakeHotkeys()),
         SecretClipboard(clip.copy, clip.paste, clip.private),
     )

@@ -1,11 +1,12 @@
 from dataclasses import replace
 
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget)
 
+from app import sequence
 from app.ui import dialogs
 from app.ui.generator_dialog import PasswordGeneratorDialog
 from app.ui.secret_edit import SecretLineEdit
-from app.ui.widgets import Dialog, Dropdown, button, label
+from app.ui.widgets import Dialog, Dropdown, button, label, tab_widget
 from app.vault import Account
 
 # Kho lưu tên gốc bên trái, giao diện hiện tên bên phải
@@ -23,16 +24,27 @@ class AccountDialog(Dialog):
         self.vault = vault
         self.copy_secret = copy_secret
         self.original = account or Account(category="Social")
-        layout = self.body
-        layout.setSpacing(6)
+        self.tabs = tab_widget()
+        for title, tab in (("Thông tin", self._info_tab()), ("Tự điền", self._autofill_tab())):
+            self.tabs.addTab(tab, title)
+        self.btn_save = button("Lưu tài khoản", self.save_data, "primary")
+        self.btn_save.setDefault(True)
+        self.body.addWidget(self.tabs)
+        self.body.addWidget(self.btn_save)
+        self.title_input.setFocus()
 
+    def _info_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(6)
         self.title_input = QLineEdit(self.original.title)
         self.title_input.setPlaceholderText("Tên trang web hoặc ứng dụng")
         self.url_input = QLineEdit(self.original.url)
         self.url_input.setPlaceholderText("Ví dụ: https://facebook.com")
         self.username_input = QLineEdit(self.original.username)
         self.username_input.setPlaceholderText("Tên đăng nhập hoặc email")
-        self.password_input = SecretLineEdit(copy_secret, self.original.password)
+        self.password_input = SecretLineEdit(self.copy_secret, self.original.password)
         self.password_input.setEchoMode(QLineEdit.Password)
         self.btn_gen = button("Sinh", self.open_generator)
         pass_layout = QHBoxLayout()
@@ -49,8 +61,6 @@ class AccountDialog(Dialog):
         self.note_input.setPlaceholderText("Ghi chú")
         self.fav_checkbox = QCheckBox("Đánh dấu yêu thích")
         self.fav_checkbox.setChecked(self.original.is_favorite)
-        self.btn_save = button("Lưu tài khoản", self.save_data, "primary")
-        self.btn_save.setDefault(True)
 
         for text, field in (("Tên", self.title_input), ("Địa chỉ web", self.url_input),
                              ("Username", self.username_input), ("Mật khẩu", pass_layout),
@@ -58,8 +68,62 @@ class AccountDialog(Dialog):
             layout.addWidget(label(text, "muted"))
             (layout.addLayout if field is pass_layout else layout.addWidget)(field)
         layout.addWidget(self.fav_checkbox)
-        layout.addSpacing(8)
-        layout.addWidget(self.btn_save)
+        layout.addStretch()
+        return tab
+
+    def _autofill_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(6)
+        saved = self.original.fill_sequence.strip() or sequence.ONE_PAGE
+        presets = [value for _, value in sequence.PRESETS]
+        self.sequence_input = Dropdown([*sequence.PRESETS, ("Tùy chỉnh", None)])
+        self.sequence_input.setCurrentIndex(presets.index(saved) if saved in presets else len(presets))
+        self.sequence_input.currentIndexChanged.connect(self._show_custom)
+        self.custom_input = QLineEdit(saved)
+        self.custom_hint = label("Các lệnh: {USERNAME}, {PASSWORD}, {TAB}, {ENTER}, {WAIT 2} để chờ từ 0.5 đến "
+                                 "10 giây, và {WAIT_PASSWORD} để chờ đến khi ô mật khẩu hiện ra.", "muted", wrap=True)
+        self.extra_urls_input = QPlainTextEdit("\n".join(self.original.extra_urls))
+        self.extra_urls_input.setTabChangesFocus(True)
+        self.extra_urls_input.setPlaceholderText("Mỗi dòng một địa chỉ, ví dụ: https://accounts.google.com")
+        self.extra_urls_input.setFixedHeight(96)
+        self.programs = self.original.programs
+        self.programs_label = label("", "soft", wrap=True)
+        self.btn_forget = button("Quên các phần mềm này", self._forget_programs)
+
+        layout.addWidget(label("Cách điền", "muted"))
+        layout.addWidget(self.sequence_input)
+        layout.addWidget(self.custom_input)
+        layout.addWidget(self.custom_hint)
+        layout.addWidget(label("Trang khác cũng dùng tài khoản này", "muted"))
+        layout.addWidget(self.extra_urls_input)
+        layout.addWidget(self.programs_label)
+        layout.addWidget(self.btn_forget)
+        layout.addStretch()
+        self._show_custom()
+        self._show_programs()
+        return tab
+
+    def _show_custom(self):
+        custom = self.sequence_input.currentData() is None
+        self.custom_input.setVisible(custom)
+        self.custom_hint.setVisible(custom)
+
+    def _show_programs(self):
+        self.programs_label.setText("Phần mềm đã ghi nhớ: " + ", ".join(self.programs))
+        self.programs_label.setVisible(bool(self.programs))
+        self.btn_forget.setVisible(bool(self.programs))
+
+    def _forget_programs(self):
+        self.programs = ()
+        self._show_programs()
+
+    def _sequence(self):
+        """Kiểu mặc định lưu trống, để tài khoản cũ và mới giống nhau."""
+        chosen = self.sequence_input.currentData()
+        text = self.custom_input.text().strip() if chosen is None else chosen
+        return "" if text == sequence.ONE_PAGE else text
 
     def open_generator(self):
         dialog = PasswordGeneratorDialog(self.copy_secret, self)
@@ -71,7 +135,10 @@ class AccountDialog(Dialog):
         return replace(self.original, title=self.title_input.text(), url=self.url_input.text(),
                        username=self.username_input.text(), password=self.password_input.text(),
                        category=self.category_input.currentData(), note=self._note(),
-                       is_favorite=self.fav_checkbox.isChecked())
+                       is_favorite=self.fav_checkbox.isChecked(), fill_sequence=self._sequence(),
+                       extra_urls=tuple(line.strip() for line in self.extra_urls_input.toPlainText().splitlines()
+                                        if line.strip()),
+                       programs=self.programs)
 
     def _note(self):
         # Ô một dòng biến xuống dòng thành dấu cách; chưa sửa thì trả lại đúng ghi chú gốc
@@ -81,6 +148,12 @@ class AccountDialog(Dialog):
     def save_data(self):
         if not self.title_input.text().strip() or not self.password_input.text():
             dialogs.warn(self, "Thiếu thông tin", "Cần có tên và mật khẩu.")
+            return
+        try:
+            sequence.parse(self._sequence())
+        except ValueError as error:
+            self.tabs.setCurrentIndex(1)
+            dialogs.warn(self, "Kịch bản tự điền chưa đúng", str(error))
             return
         if dialogs.attempt(self, "Chưa lưu tài khoản", lambda: self.vault.save(self.account())):
             self.accept()

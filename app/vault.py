@@ -15,7 +15,8 @@ from pathlib import Path
 
 from app import crypto, paths
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
+OLD_VERSION = 2  # bản 1.1. Bản đó không biết các trường mới nên phải đổi số để nó không ghi đè
 MIN_PASSWORD_LENGTH = 12
 DEFAULT_SETTINGS = {
     "auto_lock": True,
@@ -67,6 +68,9 @@ class Account:
     is_deleted: bool = False
     created_at: str = ""           # giờ UTC dạng ISO; trống nghĩa là không biết
     password_changed_at: str = ""
+    extra_urls: tuple = ()         # trang khác cũng dùng tài khoản này để đăng nhập
+    fill_sequence: str = ""        # kịch bản tự điền, trống là kiểu một trang
+    programs: tuple = ()           # phần mềm đã ghi nhớ cho tài khoản này
 
     def to_dict(self):
         data = asdict(self)
@@ -77,7 +81,8 @@ class Account:
     def from_dict(cls, account_id, data):
         """Bỏ qua trường lạ, trường thiếu nhận giá trị mặc định."""
         known = {f.name for f in fields(cls)} - {"id"}
-        return cls(id=account_id, **{k: v for k, v in data.items() if k in known})
+        return cls(id=account_id, **{k: tuple(v) if isinstance(v, list) else v
+                                     for k, v in data.items() if k in known})
 
     @property
     def identity(self):
@@ -105,6 +110,7 @@ class Vault:
     def __init__(self, path=None):
         self.path = Path(path or paths.vault_path())
         self.damaged = 0  # số bản ghi không giải mã được ở lần mở gần nhất
+        self.upgraded_copy = None  # bản sao của file kho, nếu lần mở gần nhất vừa đổi định dạng
         self._vault_id = None
         self._forget()
 
@@ -198,11 +204,11 @@ class Vault:
                 meta = {key: bytes(value) if isinstance(value, bytes) else str(value).encode()
                         for key, value in conn.execute("SELECT key, value FROM meta")}
             version = meta["format_version"]
-            if version != str(FORMAT_VERSION).encode():
+            if version not in (b"%d" % FORMAT_VERSION, b"%d" % OLD_VERSION):
                 raise VaultCorrupt("Kho này do một phiên bản khác của app tạo ra.")
             if len(meta["salt"]) != crypto.SALT_BYTES:
                 raise ValueError("Salt sai độ dài.")
-            meta = {"vault_id": meta["vault_id"].decode(), "salt": meta["salt"],
+            meta = {"vault_id": meta["vault_id"].decode(), "salt": meta["salt"], "version": int(version),
                     "wrapped_key": meta["wrapped_key"],
                     "kdf": crypto.check_kdf(json.loads(meta["kdf"]))}
         except (sqlite3.Error, OSError, KeyError, ValueError) as error:
@@ -241,7 +247,9 @@ class Vault:
 
     def open_with_key(self, data_key, vault_id):
         """Giải mã mọi bản ghi vào bộ nhớ. Bản ghi hỏng thì đếm lại, không xóa, không chặn phần còn lại."""
-        self._read_meta(vault_id)
+        self.upgraded_copy = None
+        if self._read_meta(vault_id)["version"] == OLD_VERSION:
+            self._upgrade(vault_id)
         try:
             with closing(self._connect()) as conn:
                 rows = conn.execute("SELECT id, kind, blob FROM records").fetchall()
@@ -260,6 +268,50 @@ class Vault:
             except (crypto.InvalidTag, ValueError, TypeError, AttributeError):
                 self.damaged += 1
         self._data_key = data_key
+        if self.upgraded_copy:
+            try:
+                self.set_settings(upgrade_copy=str(self.upgraded_copy))
+            except VaultError:
+                pass  # chỉ để nhắc chỗ cất bản sao trong Cài đặt, thiếu cũng không sao
+
+    def _upgrade(self, vault_id):
+        """Đổi định dạng file kho, chỉ sau khi đã cất một bản sao nguyên vẹn bên cạnh."""
+        try:
+            with closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")  # không ai ghi được trong lúc chép
+                copy = self._keep_copy()
+                if Vault(copy)._read_meta(vault_id)["version"] != OLD_VERSION:
+                    raise OSError("Bản sao không giống file kho.")
+                conn.execute("UPDATE meta SET value = ? WHERE key = 'format_version'",
+                             (str(FORMAT_VERSION).encode(),))
+        except (sqlite3.Error, OSError, VaultCorrupt) as error:
+            raise VaultError(
+                "Chưa mở được kho. Bản mới cần đổi định dạng file kho, nhưng app chưa cất được bản sao trước khi "
+                "đổi hoặc chưa ghi được vào file. Dữ liệu vẫn nguyên và vẫn mở được bằng bản 1.1. "
+                "Hãy xem ổ đĩa còn chỗ không và file kho có đang chỉ cho đọc không.") from error
+        self.upgraded_copy = copy
+
+    def _keep_copy(self):
+        """Chép file kho sang tên chưa ai dùng, đọc lại để so. Đã có bản sao giống hệt thì dùng luôn."""
+        content = self.path.read_bytes()
+        for number in range(1, 1000):
+            copy = self.path.with_name(f"{self.path.stem}-truoc-ban-2{f'-{number}' if number > 1 else ''}.db")
+            if not copy.exists():
+                break
+            if copy.read_bytes() == content:
+                return copy
+        temp = copy.with_name(copy.name + ".tmp")
+        try:
+            with open(temp, "wb") as file:
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+            if temp.read_bytes() != content:
+                raise OSError("Bản sao không giống file kho.")
+            os.replace(temp, copy)
+        finally:
+            temp.unlink(missing_ok=True)
+        return copy
 
     def seal_data_key(self, key, aad):
         """Khóa dữ liệu được mã hóa bằng một khóa khác, để mở lại nhanh bằng PIN."""

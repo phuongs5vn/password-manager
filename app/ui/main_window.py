@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLa
 from app.ui.login import MINIMUM_SIZE, WINDOW_SIZE
 from app.ui.settings_page import SettingsPage
 from app.ui.vault_page import VaultPage
-from app.ui.widgets import APP_NAME, Choices, button, label, seal
+from app.ui.widgets import APP_NAME, Choices, breakable, button, label, seal
 
 
 class MainWindow(QWidget):
@@ -78,7 +78,10 @@ class MainWindow(QWidget):
         self.vault_page.wipe()
         self.status.clear()
 
-    def warn_about_damage(self):
+    def show_opening_notes(self):
+        if self.vault.upgraded_copy:
+            self.say(f"File kho đã đổi sang định dạng mới. Bản sao trước khi đổi nằm ở "
+                     f"{breakable(self.vault.upgraded_copy)}, mở bằng mật khẩu chính hiện tại.")
         if self.vault.damaged:
             self.say(f"Có {self.vault.damaged} bản ghi bị hỏng nên không đọc được. "
                      "App giữ nguyên chúng trong file kho. Hãy khôi phục từ bản sao lưu nếu thiếu tài khoản.")
@@ -106,7 +109,7 @@ class MainWindow(QWidget):
 
     def autofill_from_hotkey(self):
         if QApplication.activeModalWidget() is None:
-            self.vault_page.autofill_from_hotkey()
+            self.vault_page.filler.from_hotkey()
 
     def _settings_saved(self):
         self.session.apply_auto_lock()

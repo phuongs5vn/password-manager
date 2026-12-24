@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLineEdit, QMenu, QTabl
 
 from app.ui import dialogs
 from app.ui.account_dialog import CATEGORIES, AccountDialog, category_label
+from app.ui.filling import Filler
 from app.ui.recycle_bin import RecycleBinDialog
 from app.ui.widgets import Choices, account_table, button, card, flow, page_header
 
@@ -22,6 +23,7 @@ class VaultPage(QWidget):
         self.autofill = autofill
         self.clipboard = clipboard
         self.say = say
+        self.filler = Filler(session, autofill, say, self.load_data)
         self.category = None  # None là tất cả
 
         self.search_bar = QLineEdit()
@@ -132,6 +134,7 @@ class VaultPage(QWidget):
     def wipe(self):
         """Bỏ mọi nội dung đang hiện, gọi khi khóa app."""
         self.autofill.changed.disconnect(self.update_autofill_button)
+        self.filler.close()
         self.search_bar.blockSignals(True)
         self.search_bar.clear()
         self.table.setRowCount(0)
@@ -218,23 +221,5 @@ class VaultPage(QWidget):
             return
         account_id = self._selected_or_warn()
         if account_id:
-            self._start_autofill(account_id)
-
-    def autofill_from_hotkey(self):
-        """Người dùng đang ở cửa sổ khác, nên chỉ báo ở dòng trạng thái, không mở hộp thoại."""
-        if self.autofill.active:
-            self.autofill.cancel()
-        elif self.selected_id() is None:
-            self.say("Hãy chọn một tài khoản trong bảng trước khi bấm phím tắt.")
-        else:
-            self._start_autofill(self.selected_id())
-
-    def _start_autofill(self, account_id):
-        def credentials():
-            account = self.vault.get(account_id)
-            return account.username, account.password
-
-        self.say("Hãy đặt con trỏ vào ô username của trang cần đăng nhập.")
-        self.window().showMinimized()
-        self.autofill.start(credentials, self.vault.setting("autofill_delay"),
-                            self.vault.setting("human_typing"))
+            self.window().showMinimized()
+            self.filler.from_button(account_id)

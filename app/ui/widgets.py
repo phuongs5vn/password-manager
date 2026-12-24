@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFrame, QHeaderView, QLabel, QLayout, QPushButton,
-                               QScrollArea, QTableWidget, QVBoxLayout, QWidget)
+                               QScrollArea, QTabWidget, QTableWidget, QVBoxLayout, QWidget)
 
 from app.ui import theme
 
@@ -11,6 +11,7 @@ APP_NAME = "Password Manager"
 
 def label(text="", role=None, wrap=False):
     widget = QLabel(text)
+    widget.setTextFormat(Qt.PlainText)  # tên tài khoản và tiêu đề trang không được hiểu thành HTML
     widget.setWordWrap(wrap)
     if role:
         widget.setProperty("role", role)
@@ -128,6 +129,14 @@ def page_header(kicker, title):
     layout.addWidget(label(f"/ {kicker}", "label"))
     layout.addWidget(label(title, "title"))
     return layout
+
+
+def tab_widget():
+    widget = QTabWidget()
+    widget.setDocumentMode(True)
+    widget.tabBar().setDrawBase(False)  # đường kẻ mặc định không theo màu của theme
+    widget.tabBar().setExpanding(False)
+    return widget
 
 
 def scroll(content):

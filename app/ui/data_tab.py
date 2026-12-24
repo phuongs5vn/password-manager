@@ -1,5 +1,6 @@
 """Mục Dữ liệu trong Cài đặt: sao lưu, xuất, nhập và xóa file kho cũ."""
 from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
@@ -47,7 +48,12 @@ class DataTab(QWidget):
         layout.addWidget(label("Bản sao lưu mã hóa gồm mọi tài khoản và cài đặt, có mật khẩu riêng. "
                                "Nhập được cả bản sao lưu lẫn file JSON.", "muted", wrap=True))
         layout.addWidget(flow(self.btn_backup, self.btn_import, self.btn_export))
-        for widget in (self.old_file_note, self.btn_delete_old):
+        copy = self.vault.setting("upgrade_copy")
+        self.copy_note = label(f"Bản sao của file kho trước khi đổi định dạng nằm ở {breakable(copy)}, mở bằng "
+                               "mật khẩu chính của lúc đó. Thấy kho đủ dữ liệu rồi thì bạn có thể tự xóa file này.",
+                               "muted", wrap=True)
+        self.copy_note.setVisible(bool(copy) and Path(copy).is_file())
+        for widget in (self.old_file_note, self.btn_delete_old, self.copy_note):
             layout.addWidget(widget)
         layout.addStretch()
         self.update_old_file()

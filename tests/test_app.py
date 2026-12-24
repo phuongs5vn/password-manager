@@ -89,7 +89,8 @@ def test_hotkey_types_once_after_three_locks(controller, dash, desktop, qtbot):
         controller.session.lock()
         dashboard = unlock(controller)
     assert len(controller.hotkey._api.active) == 1
-    dashboard.table.setCurrentCell(0, 1)
+    [account] = dashboard.vault.accounts()
+    dashboard.vault.save(replace(account, programs=(desktop.program(0),)))
     with qtbot.waitSignal(controller.autofill.finished, timeout=3000):
         controller.hotkey.pressed.emit()
     qtbot.wait(60)

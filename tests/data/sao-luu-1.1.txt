@@ -1,0 +1,11 @@
+{
+  "format": "password-manager-backup",
+  "version": 1,
+  "kdf": {
+    "memory_kib": 19456,
+    "iterations": 1,
+    "lanes": 1
+  },
+  "salt": "f5C4Q0kyIAetcqoGnBrXUg==",
+  "data": "+xL3+Hd1aefmoqwLcp0Bs6blVgKAfhl6ReiN2GYIj72pkFzPRVeexPp2puuZ/YMCd3dYZwzrIj1l1yjEr0G53IU/IZTab5/xBOo9TAPLWWYKDpaXbaqf/5zgg6Q65uXPP5vZFbKhJW4Sg2dvahMn8+3sGY27XQLELtNpH2wMwgohuLegbbj9BV0XVoMd0q+PJqR+wyuVThH55wsn3ZkcuWGP7EzHhqlP01NtytUuAeZOvmIo3gcRrPmikRjNQlHBV3oAB18JqvC5/450vuK9BE39rysnBotdyZGO3/yOlVk6Mqfgoef8dU6EY8J108WOglPnz/snJ5zgnh3wcs7CpGMoxcJD/x4YMdcU/NBkSzrPxyg7FZcNWSJjvr/3J4QLKeZbgNaVLC/eLRxc+uTs0txavVETtuexLM3RLXE6p7OaFKlSUOuAJBcQJ3UmnoFf7fsZI2kmowJ/ZMnSXzq085MG+h6D3H3gEMgUYXfKkleHIPDI5bCnhoLCgP5utOajlzdwVmOSSnivj/rhLeYVrxdiinpvxooGjyJ7isLdn+ILPeaGtm1mMcPVAzUzHUQC/JgiICTg+CwXibJosrL/7AI9SdVoGVPr4m3hFUTfoTH0SHeL+LytPkajHSdntTwbbcjz/vQDBmYVR5SDYVHA+yzSptcBzqZJyqRjZkMmnSwU+FFxHxhxKhNGkGqR+2dCX1EEVb8NWVe01SrmEAtquKLKDF4E0cMLrcsDcuu6hMikL8NpTKUrt8qaJNtSwKC5AnHAqly0RRVV2FYit66Zne7sYvpo5a/q0v9agte/oQWTRDztKGqg/9nxKdnivYQtAr2qB/Ul+wZ4LMK1jdqyjz3GIQNaoCJ+F8/IKg23hjo22lMjAeBZn+SxtThkk9nfESHVu96gOaX96jCDNztLYOMWLcEQQn9NOJD/YMvNnX7ol2M9B++wOH9ikRp0SsiLDkf/WPdknE7kmbrGGC5mdzvf41ct1a4Hb+K2CmN1VC3PKjZCYTbCy5BiLsthVC9W8Dlq1JDf7w=="
+}

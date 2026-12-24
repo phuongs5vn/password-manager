@@ -172,7 +172,7 @@ def test_file_is_flushed_to_disk_before_it_replaces_the_old_one(vault, tmp_path,
     def fsync(handle):
         # Lúc này file tạm phải có đủ nội dung, không còn phần nào nằm trong bộ đệm của Python
         content = path.with_name(path.name + ".tmp").read_text(encoding="utf-8")
-        assert json.loads(content)["version"] == 1
+        assert json.loads(content)["version"] == backup.VERSION
         steps.append("fsync")
         real_fsync(handle)
 

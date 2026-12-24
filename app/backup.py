@@ -10,11 +10,13 @@ from app.vault import DEFAULT_SETTINGS, Account, VaultError, password_problem
 
 BACKUP_FORMAT = "password-manager-backup"
 JSON_FORMAT = "password-manager-json"
-VERSION = 1
+VERSION = 2
+READABLE = (1, 2)  # bản 1.1 ghi số 1, thiếu các trường mới
 AAD = b"pm2|backup"
 
 TEXT_FIELDS = ("title", "username", "password", "url", "note", "category", "created_at",
-               "password_changed_at")
+               "password_changed_at", "fill_sequence")
+LIST_FIELDS = ("extra_urls", "programs")
 FLAG_FIELDS = ("is_favorite", "is_deleted")
 
 Imported = namedtuple("Imported", "accounts settings")
@@ -97,7 +99,7 @@ def read_file(path, password=None):
     kind = content.get("format") if isinstance(content, dict) else None
     if kind not in (BACKUP_FORMAT, JSON_FORMAT):
         raise BackupError("File này không phải bản sao lưu hay file xuất của app.")
-    if content.get("version") != VERSION:
+    if content.get("version") not in READABLE:
         raise BackupError("File này do phiên bản khác của app tạo ra.")
     if kind == JSON_FORMAT:
         return Imported(_accounts(content.get("accounts")), {})
@@ -140,6 +142,11 @@ def _account(item, number):
         if value not in (True, False, None):
             raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
         values[name] = bool(value)
+    for name in LIST_FIELDS:
+        value = item.get(name) or []
+        if not isinstance(value, list) or not all(isinstance(text, str) for text in value):
+            raise BackupError(f"Tài khoản thứ {number} có trường {name} không hợp lệ.")
+        values[name] = tuple(value)
     account_id = item.get("id")
     return Account(id=account_id if isinstance(account_id, str) else "", **values)
 

@@ -7,13 +7,14 @@ from app.session import ActivityFilter, Session
 from app.ui import dialogs
 from app.ui.login import LoginView, WelcomeView
 from app.ui.main_window import MainWindow
+from app.uia import Reader
 
 
 class AppController(QObject):
     def __init__(self, session=None, autofill=None, hotkey=None, clipboard=None):
         super().__init__()
         self.session = session or Session()
-        self.autofill = autofill or Autofill(lambda: self.session.is_open)
+        self.autofill = autofill or Autofill(lambda: self.session.is_open, reader=Reader())
         self.hotkey = hotkey or GlobalHotkey()
         self.clipboard = clipboard or SecretClipboard()
         self.login = None
@@ -45,7 +46,7 @@ class AppController(QObject):
     def _on_unlocked(self):
         self.window = MainWindow(self.session, self.autofill, self.clipboard, self.hotkey)
         self.window.register_hotkey()
-        self.window.warn_about_damage()
+        self.window.show_opening_notes()
         self.window.restoreGeometry(self.login.saveGeometry())  # hiện đúng chỗ màn hình khóa vừa đứng
         self.window.show()
         self.login.close()

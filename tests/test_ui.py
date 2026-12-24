@@ -17,9 +17,12 @@ from app.ui.data_tab import BackupPasswordDialog
 from app.ui.generator_dialog import PasswordGeneratorDialog
 from app.ui.login import LoginView, WelcomeView
 from app.ui.migration_dialog import MigrationDialog
+from app.typist import Target
+from app.ui.chooser import Chooser
 from app.ui.password_form import ChangePasswordDialog
 from app.ui.recycle_bin import RecycleBinDialog
 from app.vault import Account
+from app.windows import Window
 
 from tests.conftest import unlock
 
@@ -48,7 +51,13 @@ def all_dialogs(controller, tmp_path):
     vault = controller.session.vault
     return [AccountDialog(vault, None), AccountDialog(vault, None, vault.accounts()[0]),
             PasswordGeneratorDialog(None), RecycleBinDialog(vault), ChangePasswordDialog(vault),
-            BackupPasswordDialog(), MigrationDialog(tmp_path / "cu.db", tmp_path / "moi.db")]
+            BackupPasswordDialog(), MigrationDialog(tmp_path / "cu.db", tmp_path / "moi.db"),
+            chooser(vault.accounts()), chooser([])]
+
+
+def chooser(found):
+    title = "Tiêu đề rất dài của một trang đăng nhập nào đó " * 4
+    return Chooser(found, found, Target(Window(1, title, 1), "phanmem.exe"))
 
 
 def screens(controller, window, tmp_path):
@@ -62,7 +71,11 @@ def screens(controller, window, tmp_path):
             yield window
     for dialog in all_dialogs(controller, tmp_path):
         dialog.show()
-        yield dialog
+        tabs = getattr(dialog, "tabs", None)
+        for tab in range(tabs.count() if tabs else 1):
+            if tabs:
+                tabs.setCurrentIndex(tab)
+            yield dialog
         dialog.close()
         dialog.deleteLater()
 
